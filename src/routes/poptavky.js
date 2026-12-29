@@ -324,6 +324,9 @@ export function eshopLzeMenit(p, nabidky = []) {
     && !nabidky.some(n => n.stav === 'odeslana' || n.stav === 'schvalena' || odesilaSe(n));
 }
 
+/** Vyřizuje odměny pletařkám? Bez toho karta ani seznam neukážou, kolik a do kdy se platí. */
+const vyrizujeOdmeny = (user) => user.can('ucetnictvi.odmeny-pletarek');
+
 export default async function poptavkyRoutes(fastify) {
   const sql = getDb();
 
@@ -453,9 +456,10 @@ export default async function poptavkyRoutes(fastify) {
    * pletařek a společná upřesnění (kartaOtazek), kam odejde dotaz
    * zákazníkovi: jeho adresa, když je platná, a schránka obchodu s kopií,
    * a zakázka vybrané, balík zákazníkovi i to, co jde s ostatními
-   * (zakazkaNaKarte, `balik` = kód výsledku podání z adresy).
+   * (zakazkaNaKarte, `balik` = kód výsledku podání z adresy, `smiOdmeny` = kdo
+   * se dívá, vyřizuje odměny pletařkám).
    */
-  async function kartaPletarek(p, soubory, osloveni, balik) {
+  async function kartaPletarek(p, soubory, osloveni, { balik, smiOdmeny }) {
     const [rozeslani, kandidatu, znacka, [nastaveni], dotazy] = await Promise.all([
       rozeslaniPoptavky(sql, p.id),
       kandidati(sql, p.id, { vcetneZrusenych: true }),
@@ -466,7 +470,7 @@ export default async function poptavkyRoutes(fastify) {
     const predlohy = soubory.filter(f => f.category === 'predloha');
     return {
       rozeslani,
-      zakazka: await zakazkaNaKarte(sql, { poptavkaId: p.id, osloveni, limitBezIco: nastaveni?.zakazek_bez_ico, balik }),
+      zakazka: await zakazkaNaKarte(sql, { poptavkaId: p.id, osloveni, limitBezIco: nastaveni?.zakazek_bez_ico, balik, smiOdmeny }),
       MAX_PRIZE, MAX_DOPLNIT,
       // Tlačítko Rozeslat pletařkám osloví i ty, jejichž oslovení je zrušené (poptávka vrácená do práce).
       kandidatu: kandidatu.length,
@@ -554,7 +558,7 @@ export default async function poptavkyRoutes(fastify) {
       filtry.firma ? sql`SELECT id, name FROM crm_companies WHERE id = ${filtry.firma}` : [],
     ]);
 
-    const znacky = await znackyPoptavek(sql, poptavky.map(p => p.id));
+    const znacky = await znackyPoptavek(sql, poptavky.map(p => p.id), { smiOdmeny: vyrizujeOdmeny(user) });
     const eshopy = shop && !kDlazdicim.includes(shop) ? [...kDlazdicim, shop] : kDlazdicim;
 
     return reply.view('pages/accounting/poptavky.ejs', {
@@ -669,7 +673,8 @@ export default async function poptavkyRoutes(fastify) {
       p.shop_id ? osloveniPoptavky(sql, p.id) : [],
       jmenaPletarek(data.udalosti),
     ]);
-    const karta = p.shop_id && p.vyrobni_kroky ? await kartaPletarek(p, soubory, osloveni, parametr(dotaz.balik)) : null;
+    const karta = p.shop_id && p.vyrobni_kroky
+      ? await kartaPletarek(p, soubory, osloveni, { balik: parametr(dotaz.balik), smiOdmeny: vyrizujeOdmeny(request.user) }) : null;
     const smiPletarky = request.user.can('crm.pletarky');
     const hlaskaKarty = otazka ? 'pletarky' : kartaHlasky(dotaz);
     const otevritOsloveni = ciselneId(parametr(dotaz.osloveni));
@@ -1270,7 +1275,7 @@ export default async function poptavkyRoutes(fastify) {
       const zrusene = await sql.begin(async tx => {
         const ted = await zamkniPoptavku(tx, p.id);
         const [z] = ted ? await nactiZakazky(tx, { poptavkaIds: [p.id] }) : [];
-        if (!z || dalsiKrok(z)?.tlacitko?.kod !== tlacitko) return null;
+        if (!z || dalsiKrok(z, { smiOdmeny: vyrizujeOdmeny(request.user) })?.tlacitko?.kod !== tlacitko) return null;
         await tx`UPDATE poptavky SET stav = ${stav}, modified_by = ${uzivatelId}, modified_at = NOW() WHERE id = ${p.id}`;
         await zapisUdalost(tx, p.id, 'stav', `Stav: ${popisStavu(ted.stav)} → ${popisStavu(stav)}`, { z: ted.stav, na: stav }, uzivatelId);
         return stav === 'zrusena' ? zrusitOsloveni(tx, p.id, { uzivatelId }) : [];

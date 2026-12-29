@@ -45,6 +45,7 @@ import { podminkyVCrm, zakazkaNaKarte, znackyPoptavek } from '../src/pletarky-ka
 import { DUVODY_VRACENI, DUVODY_VYMENY, moznostiVyberu } from '../src/pletarky-vraceni.js';
 import { MAX_DOPLNIT } from '../src/pletarky-kus.js';
 import { MAX_PRIZE, nactiZakazky, zpracujZakazky } from '../src/pletarky-postup.js';
+import { bezOdmeny } from '../src/pletarky-odmeny.js';
 import { prodlouzitNabidku, ulozSouhlas, zapsatDohodu } from '../src/pletarky-smlouva.js';
 import { osloveniPoptavky } from '../src/pletarky-rozeslani.js';
 import { vybratPletarku } from '../src/pletarky-zakazky.js';
@@ -1110,13 +1111,13 @@ describe('zakázka na kartě: databáze a server', { skip: PRESKOCIT }, () => {
   const schranka = () => { const odeslane = []; return { odeslane, volby: { posli: async (z) => { odeslane.push(z); return { id: 'test' }; }, push: async () => {}, odstupMs: 0, cekej: async () => {} } }; };
   const zpracuj = (volby) => (db, zakazky) => zpracujZakazky(db, { ...zakazky, ...volby });
 
-  /** Uživatel: vse = správce se všemi systémy, zakazat = klíče bez přístupu, podprojekty = omezený na vybrané e-shopy. */
-  async function uzivatel(klic, { vse = false, zakazat = [], podprojekty = null } = {}) {
+  /** Uživatel: vse = správce se všemi systémy, povolit a zakazat = klíče přístupu, podprojekty = omezený na vybrané e-shopy. */
+  async function uzivatel(klic, { vse = false, povolit = [], zakazat = [], podprojekty = null } = {}) {
     const [x] = await sql`
       INSERT INTO users (email, password_hash, first_name, last_name, is_admin, is_active, jen_vybrane_eshopy)
       VALUES (${`obr-${klic}-${zk.r}@na-miru-test.cz`}, 'x', 'Olga', ${klic}, ${vse}, TRUE, ${podprojekty !== null}) RETURNING id`;
     uklid.users.push(x.id);
-    for (const k of zakazat) await sql`INSERT INTO user_access (user_id, access_key, allowed) VALUES (${x.id}, ${k}, FALSE)`;
+    for (const k of [...povolit, ...zakazat]) await sql`INSERT INTO user_access (user_id, access_key, allowed) VALUES (${x.id}, ${k}, ${povolit.includes(k)})`;
     if (vse) await sql`INSERT INTO user_access (user_id, access_key, allowed) VALUES (${x.id}, 'ucetnictvi.poptavky-vse', TRUE)`;
     if (podprojekty) await dejPodprojekty(sql, x.id, podprojekty);
     const { sid, cookie } = await prihlas(sql, x.id);
@@ -1175,6 +1176,7 @@ describe('zakázka na kartě: databáze a server', { skip: PRESKOCIT }, () => {
     shop.seStitkem = await zk.eshop(nastaveni, web.sloupce);
     const { podprojekt } = await projektSEshopy(sql, { firmaId: `obr-${zk.r}`, nazev: `Projekt ${zk.r}`, eshopy: [shop.c.id] });
     await uzivatel('vse', { vse: true });
+    await uzivatel('odmeny', { vse: true, povolit: ['ucetnictvi.odmeny-pletarek'] });
     await uzivatel('bezPrava', { zakazat: ['ucetnictvi.poptavky'] });
     await uzivatel('bezPletarek', { vse: true, zakazat: ['crm.pletarky', 'nastaveni.eshopy', 'nastaveni.firma'] });
     await uzivatel('bezObjednavek', { zakazat: ['ucetnictvi.objednavky'] });
@@ -1191,6 +1193,7 @@ describe('zakázka na kartě: databáze a server', { skip: PRESKOCIT }, () => {
     await sql`DELETE FROM notification_log WHERE event_type = 'pletarky_zakazka' AND split_part(event_key, ':', 2) = ANY(${uklid.osloveni.map(String)})`;
     await sql`DELETE FROM session WHERE sid = ANY(${uklid.sids})`;
     await fotky.uklid();
+    await sql`DELETE FROM pletarky_odmeny WHERE osloveni_id = ANY(${uklid.osloveni})`;
     await zk.uklid();
     await sql`DELETE FROM users WHERE id = ANY(${uklid.users})`;
     await sql`DELETE FROM projects WHERE company_id = ${`obr-${zk.r}`}`;
@@ -1380,7 +1383,7 @@ describe('zakázka na kartě: databáze a server', { skip: PRESKOCIT }, () => {
       ['na cestě, dopravce o balíku neví', { ...kus('odeslana_zakaznikovi'), ...sCislem(), predano_at: cas(-1) }, 'na-ceste', 'dny'],
       ['na cestě, den předání chybí', kus('odeslana_zakaznikovi'), 'na-ceste', 'dny'],
       ['na cestě v zásilce, kterou založila obsluha', { ...kus('odeslana_zakaznikovi'), ...VLASTNI, predano_at: cas(-1) }, 'na-ceste', 'dny'],
-      ['zákazník kus převzal', { ...kus('odeslana_zakaznikovi'), doruceno_at: cas(-1) }, 'odmena', null],
+      ['zákazník kus převzal', { ...kus('odeslana_zakaznikovi'), doruceno_at: cas(-1) }, 'odmena-vyrizuje', null],
     ]) {
       const { p, pl, o } = await potvrzena(data);
       if (stitekSPrizi) await stitek(p, pl);
@@ -2108,13 +2111,16 @@ describe('zakázka na kartě: databáze a server', { skip: PRESKOCIT }, () => {
     assert.equal(await posli(x.p, `pletarky/${x.o}/poslat-cislo`), chyba('zmenila-se'));
   });
 
-  test('Označit jako hotovou: jen když je čas zaplatit odměnu', async () => {
+  test('Označit jako hotovou: jen když je o odměně rozhodnuto', async () => {
     const jede = await kPodani({ poptavka: { stav: 'odeslana_zakaznikovi' }, predano_at: cas(-3) });
     assert.ok(!formular(await kartaHtml(jede.p), '/pletarky/hotova'));
-    assert.equal(await posli(jede.p, 'pletarky/hotova'), chyba('zmenila-se'));
+    assert.equal(await posli(jede.p, 'pletarky/hotova', {}, u.odmeny), chyba('zmenila-se'));
     await sql`UPDATE poptavky_pletarky SET doruceno_at = NOW() WHERE id = ${jede.o}`;
-    assert.equal(potvrzeni(formular(await kartaHtml(jede.p), '/pletarky/hotova')), 'Označit zakázku jako hotovou? Odměna 1 500 Kč už musí být zaplacená.');
-    assert.equal(await odesli(jede.p, '/pletarky/hotova'), ulozeno('hotova'));
+    assert.ok(!formular(await kartaHtml(jede.p), '/pletarky/hotova'), 'odměna ještě není zaplacená');
+    assert.equal(await posli(jede.p, 'pletarky/hotova', {}, u.odmeny), chyba('zmenila-se'));
+    assert.equal((await bezOdmeny(sql, { osloveniId: jede.o, duvod: 'Zkouška' })).ok, true);
+    assert.equal(await posli(jede.p, 'pletarky/hotova'), chyba('zmenila-se'), 'kdo na odměny nesmí, tlačítko nemá');
+    assert.equal(await posli(jede.p, 'pletarky/hotova', {}, u.odmeny), ulozeno('hotova'));
     assert.equal(await hlaska(jede.p, ulozeno('hotova')), '✓ Zakázka je hotová.');
     assert.deepEqual([(await zaznam(jede.p)).stav, await stav(jede.o)], ['hotova', 'vybrana']);
   });
@@ -2524,7 +2530,8 @@ describe('zakázka na kartě: databáze a server', { skip: PRESKOCIT }, () => {
     assert.deepEqual(await dvakrat(balik1.p, '/poslat-zakaznikovi'), ['?balik=podano', '?balik=uz-ma']);
     assert.deepEqual([web.kolik(balik1.cislo), (await zmenyStavu(balik1.p)).length, (await zpravyKod(balik1.o)).map((m) => [m.pokusu, m.odeslana])], [1, 1, [[1, true]]]);
     const hotova1 = await kPodani({ poptavka: { stav: 'odeslana_zakaznikovi' }, doruceno_at: cas(-1) });
-    assert.deepEqual(await dvakrat(hotova1.p, '/pletarky/hotova'), ['?error=pletarky-zmenila-se', '?saved=pletarky-hotova']);
+    assert.equal((await bezOdmeny(sql, { osloveniId: hotova1.o, duvod: 'Zkouška' })).ok, true);
+    assert.deepEqual((await Promise.all([0, 1].map(() => posli(hotova1.p, 'pletarky/hotova', {}, u.odmeny)))).sort(), [chyba('zmenila-se'), ulozeno('hotova')]);
     const a = await pripad(VYBRANA);
     assert.deepEqual(await dvakrat(a.p, `/${a.o}/vratit`, { duvod: 'omyl' }), ['?error=pletarky-vraceni-bez-vyberu', '?saved=pletarky-vraceno']);
     const b = await potvrzena();

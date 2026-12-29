@@ -350,7 +350,7 @@ describe('sledování balíků s hotovým kusem', { skip: PRESKOCIT }, () => {
     assert.deepEqual([await casy(zeSkladu), await stav(zeSkladu)], [[PREVZATA.toISOString(), null], ODESLANA]);
   });
 
-  test('po doručení přijde obsluze připomínka zaplatit odměnu, zákazníkovi ani pletařce nic', async () => {
+  test('po doručení je na řadě odměna: připomene ji tikOdmen(), sledování obsluze, zákazníkovi ani pletařce nic neposílá', async () => {
     const x = await zakazka({ stav: ODESLANA });
     const [odeslane, pushe] = [[], []];
     let hotovo;
@@ -360,9 +360,9 @@ describe('sledování balíků s hotovým kusem', { skip: PRESKOCIT }, () => {
       })),
     });
     await hotovo;
-    const pripominky = await sql`SELECT event_key FROM notification_log WHERE event_key LIKE ${`zakazka:${x.o}:%`}`;
-    assert.deepEqual(pripominky.map((r) => r.event_key), [`zakazka:${x.o}:odmena`]);
-    assert.deepEqual(odeslane, []);
+    assert.equal(dalsiKrok(await zakazkaZDb(x), { now: NOW, smiOdmeny: true }).kod, 'odmena-udaje');
+    assert.deepEqual([...await sql`SELECT event_key FROM notification_log WHERE event_key LIKE ${`zakazka:${x.o}:%`}`], []);
+    assert.deepEqual([odeslane, pushe], [[], []]);
   });
 
   test('zásilka, o které dopravce nic neví: od 7. dne to říká karta i připomínka, po opravě čísla se počítá znovu', async () => {

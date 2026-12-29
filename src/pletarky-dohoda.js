@@ -132,8 +132,8 @@ export async function verzeSmlouvy(sql, osloveni) {
 
 // ── Nabídka a dohoda ───────────────────────────────────────────
 
-/** Cena za práci pro lidi: celé koruny. */
-export const kc = (castka) => `${castka.toLocaleString('cs-CZ')} Kč`;
+/** Částka pro lidi: celé koruny bez haléřů, jiná (odměna s DPH) na dvě místa. */
+export const kc = (castka) => `${castka.toLocaleString('cs-CZ', Number.isInteger(castka) ? {} : { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Kč`;
 
 /**
  * Do kdy nabídka pletařky platí (YYYY-MM-DD, ten den ještě ano). Null, když

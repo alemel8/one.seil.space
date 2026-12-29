@@ -26,6 +26,12 @@
 // Co a kdy odejde, řekne dalsiKrok(). Druh bez šablony (SABLONY_ZPRAV
 // v src/pletarky-emaily.js) se nezapisuje ani nezabírá.
 //
+// ## Odměna
+//
+// Co s ní teď udělat, řekne krokOdmeny(), i u hotové a zrušené zakázky, u které už
+// dalsiKrok() nic neříká. Kroky odměny proto zprávu ani připomínku nenesou, posílá
+// je tikOdmen() v src/pletarky-odmeny.js.
+//
 // ## Zámky
 //
 // Poptávka (zamkniPoptavku) → oslovení FOR UPDATE → pletarky_zpravy, stejně jako
@@ -57,7 +63,7 @@ import {
   PRIZE_DORAZI_DNU, REZERVA_PLETENI_DNU, denZeVstupu, kc, maSouhlas, odstoupitOd, platiDo, platnaDohoda, stavPodminek,
   verzeSmlouvySql, vyporadani,
 } from './pletarky-dohoda.js';
-import { chybiUdaje, druhDokladu, vyplacenoSql } from './pletarky-vyplata.js';
+import { chybiUdaje, druhDokladu, kVyplate, vyplacenoSql } from './pletarky-vyplata.js';
 import {
   ODSTUP_MS, jeCasRozesilat, pushObsluze, textChyby, zamkniPoptavku, znackaProPletarky,
 } from './pletarky-rozeslani.js';
@@ -162,7 +168,7 @@ function prizeZNabidky(radky, citlive) {
  * balíku mají jména z dotazu níž, dny jsou 'YYYY-MM-DD', okamžiky Date. Navíc:
  *   zaplaceno_at – kdy zákazník zaplatil. Null i u převodu, jehož zálohová
  *                faktura už zaplacená není (platba se vrátila), jako u balíku;
- *   odkaz, podminky_odkaz – adresy e-shopu bez lomítka na konci, nebo '';
+ *   odkaz, podminky_odkaz, penezenka_odkaz – adresy e-shopu bez lomítka na konci, nebo '';
  *   verze      – znění podmínek pro smlouvu (verzeSmlouvySql());
  *   podminky   – hodnota ze stavPodminek();
  *   stav_pred  – stav poptávky před změnou, která vybranou zrušila (zrušená
@@ -181,7 +187,10 @@ function prizeZNabidky(radky, citlive) {
  *                pletařky null;
  *   udaje_chybi – co k němu v údajích k výplatě chybí (chybiUdaje());
  *   odmena     – její odměna, která není zrušená: { id, public_id, stav, druh,
- *                k_vyplate, splatnost, zaplaceno (den platby nebo null) }, jinak null;
+ *                k_vyplate, splatnost, zaplaceno (den platby nebo null), jiny_ucet
+ *                (v údajích k výplatě má jiné číslo účtu, než na jaké se odměna
+ *                schválila), nesouhlas (píše, že v dokladu něco nesedí, a nikdo to
+ *                ještě nevyřídil) }, jinak null;
  *   prize (prizeZNabidky()), doplneni ([{ dotaz, odpoved }]) a predlohy
  *   ({ pocet, otisky }) – jen u nepotvrzené se schválenou nabídkou, jinak null.
  * Údaje zákazníka se čtou jen kvůli čištění textů a ven nejdou, z údajů
@@ -195,7 +204,7 @@ export async function nactiZakazky(sql, {
   const radky = await sql`
     SELECT q.id AS poptavka_id, q.cislo, q.stav AS stav_poptavky, q.shop_id, q.vyrizuje,
            q.jmeno, q.email, q.telefon, q.firma, q.ico AS ico_zakaznika, q.zprava, q.udaje,
-           e.pletarky_odkaz, e.podminky_odkaz, e.stitek_v_emailu,
+           e.pletarky_odkaz, e.podminky_odkaz, e.stitek_v_emailu, e.penezenka_odkaz, e.faktury_email,
            o.id AS osloveni_id, o.pletarka_id, o.stav, o.cena_prace, o.termin, o.plati_do, o.odpoved_at, o.rozhodnuto_at,
            o.potvrdit_samo, o.potvrzeni, o.potvrzeno_at, o.zmeny, o.prize_prijata_dne, o.upleteno_at, o.doplnit_text, o.doplnit_at,
            o.zasilka_cislo, o.predano_at, o.doruceno_at, o.duvod_zruseni, o.prize_zpet_at, ${verzeSmlouvySql(sql)} AS verze,
@@ -209,7 +218,8 @@ export async function nactiZakazky(sql, {
            v.vyuctovani_at, v.vyuctovani_zruseno_at, jsonb_build_object('jmeno', v.jmeno, 'ulice', v.ulice, 'mesto', v.mesto,
              'psc', v.psc, 'narozeni', v.narozeni, 'ucet', v.ucet) AS vyplatni_udaje,
            CASE WHEN odm.id IS NOT NULL THEN jsonb_build_object('id', odm.id, 'public_id', odm.public_id, 'stav', odm.stav, 'druh', odm.druh,
-             'k_vyplate', odm.k_vyplate, 'splatnost', odm.splatnost, 'zaplaceno', ${vyplacenoSql(sql)}) END AS odmena,
+             'k_vyplate', odm.k_vyplate, 'splatnost', odm.splatnost, 'zaplaceno', ${vyplacenoSql(sql)},
+             'jiny_ucet', COALESCE(v.ucet <> '' AND v.ucet <> odm.prijemce->>'ucet', FALSE), 'nesouhlas', odm.nesouhlas_at IS NOT NULL) END AS odmena,
            n.id AS nabidka_id, n.na_miru, n.doruceni, n.prijemce_pletarka_id, ${zaplaceno} AS zaplaceno_at,
            EXISTS (SELECT 1 FROM nabidky x WHERE x.poptavka_id = q.id AND x.stav = 'odeslana') AS nabidka_odeslana,
            (SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM nabidky_polozky y WHERE y.nabidka_id = x.id AND ${jePraceSql(sql, sql`y.sku`)}) THEN 'prace'
@@ -293,6 +303,7 @@ export async function nactiZakazky(sql, {
       osloveni_id: z.osloveni_id && Number(z.osloveni_id),
       odkaz: adresaStranky(odkaz),
       podminky_odkaz: adresaStranky(z.podminky_odkaz),
+      penezenka_odkaz: adresaStranky(z.penezenka_odkaz),
       termin: jenDatum(z.termin),
       plati_do: jenDatum(z.plati_do),
       prize_prijata_dne: jenDatum(z.prize_prijata_dne),
@@ -654,18 +665,11 @@ function krokPotvrzeni(z, now, krome = []) {
   }
 }
 
-/** „Odměnu 2 500 Kč zaplaťte převodem do 5. 1. 2027“; co není známé, se vynechá. `jak` = způsob platby. */
-function vetaOdmeny(z, jak = '') {
-  const { cena } = platnaDohoda(z);
-  const platce = z.potvrzeni ? z.potvrzeni.pletarkaPlatceDph : z.platce_dph;
-  const splatnost = splatnostOdmeny(z);
-  return [
-    'Odměnu', cena !== null && `${kc(cena)}${platce ? ' bez DPH' : ''}`, 'zaplaťte', jak, splatnost && `do ${ceskeDatum(splatnost)}`,
-  ].filter(Boolean).join(' ');
-}
-
 /** Předání zapsala obsluha, ale dopravce balík nemá: zná jen data zásilky, nebo ji zrušil. */
 const nemaDopravce = (z) => Boolean(z.osloveni_id) && balikNeseKus(z) && ['received data', 'cancelled'].includes(z.packet_status);
+
+/** Vrací se hotový kus od zákazníka zpátky? */
+const vraciSe = (z) => balikNeseKus(z) && STAVY_ZPET.includes(z.packet_status);
 
 /** Na zásilku s kusem se dopravce ptáme a ještě nikdy neřekl, co s ní je: číslo nezná, nebo na něj neumí odpovědět. */
 const neznaDopravce = (z) => Boolean(z.osloveni_id) && balikNeseKus(z) && cisloObjednavky(z) !== '' && Boolean(z.packet_checked_at)
@@ -688,11 +692,8 @@ const klicZrusene = (z) => `zrusena-zasilka:${normalizujCisloZasilky(z.tracking_
 /** Hotový kus jede k zákazníkovi a ještě ho nepřevzal; bez pletařky i když převzal, odměnu nikdo nečeká. */
 function krokNaCeste(z, now) {
   const kod = 'na-ceste';
-  const odmena = z.osloveni_id ? ` ${vetaOdmeny(z)}, dostane ji i tak.` : '';
   if (kdyPrevzal(z)) return { kod, text: 'Zákazník balík převzal. Označte poptávku jako Hotovou.' };
-  if (balikNeseKus(z) && STAVY_ZPET.includes(z.packet_status)) {
-    return { kod, text: `Balík se od zákazníka vrací.${odmena}`, naliehave: true, klicPripominky: 'vraceny' };
-  }
+  if (vraciSe(z)) return { kod, text: 'Balík se od zákazníka vrací.', naliehave: true, klicPripominky: 'vraceny' };
   if (nemaDopravce(z) && z.packet_status === 'cancelled') {
     return {
       kod, text: 'Zásilkovna zásilku zrušila, balík k zákazníkovi nejede. Založte novou, zapište její číslo a pošlete ho pletařce.', naliehave: true,
@@ -718,11 +719,30 @@ function krokNaCeste(z, now) {
     };
   }
   if (uz(NEDORUCENY_PO_DNECH)) {
-    const text = balikNeseKus(z) ? `Zákazník balík nepřevzal ani po ${NEDORUCENY_PO_DNECH} dnech.`
-      : 'Zjistěte, jestli zákazník balík převzal, a zapište ten den na kartě.';
-    return { kod, text: `${text}${odmena}`, naliehave: true, klicPripominky: 'nedoruceny' };
+    return {
+      kod, text: balikNeseKus(z) ? `Zákazník balík nepřevzal ani po ${NEDORUCENY_PO_DNECH} dnech.`
+        : 'Zjistěte, jestli zákazník balík převzal, a zapište ten den na kartě.',
+      naliehave: true, klicPripominky: 'nedoruceny',
+    };
   }
   return { kod, text: 'Balík je na cestě k zákazníkovi.' };
+}
+
+/**
+ * Krok na-ceste a za jeho větou odměna, jen pro toho, kdo ji vyřizuje: když je
+ * na řadě (krokOdmeny()), její krok i s tlačítkem, u vracejícího se balíku do té
+ * doby den, od kterého ji půjde schválit. Připomínka o odměně nemluví.
+ */
+function krokNaCesteSOdmenou(z, now, smiOdmeny) {
+  const krok = krokNaCeste(z, now);
+  if (!smiOdmeny) return krok;
+  const pridej = ({ text, naliehave = false, tlacitko = null }) => ({
+    ...krok, text: `${krok.text} ${text}`, textPripominky: krok.text, naliehave: krok.naliehave || naliehave, tlacitko: krok.tlacitko ?? tlacitko,
+  });
+  const odmena = krokOdmeny(z, { now });
+  if (odmena) return odmena.kod === 'odmena-zaplacena' ? krok : pridej(odmena);
+  const od = vraciSe(z) && schvalitOd(z);
+  return od ? pridej({ text: `Odměnu dostane i tak, schválit ji půjde ${ceskeDatum(od)}.` }) : krok;
 }
 
 /** Web balík nepotvrdil a zásilka mohla vzniknout (podani_baliku.kod 'nejiste', po delší době i 'bez-odpovedi'). */
@@ -777,16 +797,80 @@ function krokBaliku(z, now) {
   };
 }
 
-/** Závazně potvrzená zakázka, nebo rozjetá bez potvrzení: od příze po odměnu. */
-function krokVyroby(z, now) {
-  const dnes = prazskeDatum(now);
-  if (kdyPrevzal(z) || (z.predano_at && !nemaDopravce(z) && dnes >= pridejDny(prazskeDatum(z.predano_at), ODMENA_PO_PREDANI_DNU))) {
-    return {
-      kod: 'odmena', text: `${vetaOdmeny(z, 'převodem')}. Potom poptávku označte jako Hotovou.`, naliehave: true, klicPripominky: 'odmena',
-      tlacitko: { kod: 'hotova', text: 'Označit jako hotovou' },
-    };
+const OZNACIT_HOTOVOU = Object.freeze({ kod: 'hotova', text: 'Označit jako hotovou' });
+const OTEVRIT_ODMENU = Object.freeze({ kod: 'odmena', text: 'Otevřít odměnu' });
+const ZAPSAT_UDAJE = Object.freeze({ kod: 'udaje-vyplaty', text: 'Zapsat údaje za ni' });
+const SCHVALIT_ODMENU = Object.freeze({ kod: 'schvalit-odmenu', text: 'Schválit odměnu' });
+const PRIRADIT_FAKTURU = Object.freeze({ kod: 'schvalit-odmenu', text: 'Přiřadit fakturu' });
+
+/** Jeden krok odměny. `bezCastky` = znění do připomínky, když se od věty na kartě liší. */
+const krokSOdmenou = (kod, text, tlacitko, { bezCastky = text, naliehave = true } = {}) =>
+  ({ kod, text, textPripominky: bezCastky, naliehave, tlacitko });
+
+/** Co s odměnou, o které už je rozhodnuto. Dokud něco nesedí, k platbě nevybízí. */
+function krokRozhodnute({ stav, zaplaceno, k_vyplate: naUcet, splatnost, jiny_ucet: jinyUcet, nesouhlas }) {
+  if (stav === 'neni' || zaplaceno) {
+    return krokSOdmenou('odmena-zaplacena',
+      `${stav === 'neni' ? 'Zakázka je bez odměny.' : 'Odměna je zaplacená.'} Označte poptávku jako Hotovou.`, OZNACIT_HOTOVOU);
   }
-  if (jeNaCeste(z)) return krokNaCeste(z, now);
+  if (jinyUcet) {
+    return krokSOdmenou('odmena-ucet', 'Pletařka mezitím změnila číslo účtu. Ověřte ho s ní, zrušte doklad a schvalte odměnu znovu.', OTEVRIT_ODMENU);
+  }
+  const doKdy = ceskeDatum(splatnost);
+  if (nesouhlas) {
+    const nesedi = 'Pletařka píše, že v dokladu něco nesedí.';
+    return krokSOdmenou('odmena-nesouhlas', `${nesedi} Domluvte se s ní, zaplatit máte do ${doKdy}.`, OTEVRIT_ODMENU, { bezCastky: nesedi });
+  }
+  return krokSOdmenou('odmena-platba', `Zaplaťte ${kc(naUcet)} do ${doKdy}. QR kód je u odměny.`, OTEVRIT_ODMENU,
+    { bezCastky: `Zaplaťte odměnu do ${doKdy}. QR kód je u odměny.` });
+}
+
+/**
+ * Co teď udělat s odměnou za zakázku: { kod, text, textPripominky, naliehave,
+ * tlacitko }, první shoda vyhrává. Bere řádek nactiZakazky(), i hotové, zrušené
+ * a vyměněné. Karta z něj skládá krok a tikOdmen() připomínky obsluze:
+ * `textPripominky` je bez částky, upozornění svítí i na zamčeném telefonu.
+ * Naléhavé je, co má udělat obsluha, jinak se čeká na pletařku.
+ *
+ * Null = odměna na řadě není: pletařka na ni nemá nárok, ještě ji nejde schválit
+ * (schvalitOd()), nebo u otevřené zakázky chybí den předání či dopravce balík
+ * nemá, a to už obsluze říká krok na-ceste.
+ */
+export function krokOdmeny(z, { now = new Date() } = {}) {
+  if (z.odmena) return krokRozhodnute(z.odmena);
+  const narok = narokNaOdmenu(z);
+  if (!narok) return null;
+  const od = schvalitOd(z);
+  const otevrena = z.stav === 'vybrana' && !UZAVRENE.includes(z.stav_poptavky);
+  if (!od && !otevrena) return krokSOdmenou('odmena-predani', 'Zapište, kdy pletařka kus předala.', SCHVALIT_ODMENU);
+  if (!od || (!kdyPrevzal(z) && (od > prazskeDatum(now) || (otevrena && nemaDopravce(z))))) return null;
+
+  if (narok !== 'cela') return krokSOdmenou('odmena-cast', 'Domluvte se na části odměny a schvalte ji.', SCHVALIT_ODMENU);
+  if (z.udaje_chybi.length) return krokSOdmenou('odmena-udaje', 'Pletařka ještě nevyplnila, kam peníze poslat.', ZAPSAT_UDAJE, { naliehave: false });
+  const { cena } = platnaDohoda(z);
+  if (z.doklad === 'faktura') {
+    const naUcet = kVyplate(cena, z);
+    const veta = (kolik) => `Čekáme na její fakturu${kolik}. Až přijde, přiřaďte ji.`;
+    return krokSOdmenou('odmena-faktura', veta(naUcet === null ? '' : ` na ${kc(naUcet)}`), PRIRADIT_FAKTURU, { bezCastky: veta(''), naliehave: false });
+  }
+  const splatnost = splatnostOdmeny(z);
+  const veta = (kolik) => `Schvalte odměnu${kolik}${splatnost ? `, zaplatit ji máte do ${ceskeDatum(splatnost)}` : ''}.`;
+  return krokSOdmenou('odmena', veta(cena === null ? '' : ` ${kc(cena)}`), SCHVALIT_ODMENU, { bezCastky: veta('') });
+}
+
+/** Krok odměny na kartě. Kdo na odměny nemá právo, dozví se jen, že ji vyřizuje někdo jiný, a nakonec že je zaplacená. */
+function krokOdmenyNaKarte(z, now, smiOdmeny) {
+  const krok = krokOdmeny(z, { now });
+  if (smiOdmeny) return krok;
+  return krok.kod === 'odmena-zaplacena' ? { ...krok, tlacitko: null }
+    : { kod: 'odmena-vyrizuje', text: 'Kus je předaný. Odměnu vyřizuje ten, kdo má na starosti účetnictví.' };
+}
+
+/** Závazně potvrzená zakázka, nebo rozjetá bez potvrzení: od příze po odměnu. */
+function krokVyroby(z, now, smiOdmeny) {
+  const dnes = prazskeDatum(now);
+  if (kdyPrevzal(z)) return krokOdmenyNaKarte(z, now, smiOdmeny);
+  if (jeNaCeste(z)) return krokNaCesteSOdmenou(z, now, smiOdmeny);
   if (z.stav_poptavky === 'poslat_zakaznikovi') return krokBaliku(z, now);
   if (z.upleteno_at) {
     const upleteno = prazskeDatum(z.upleteno_at);
@@ -839,7 +923,7 @@ function poznamkaRucne(z) {
     : 'Zakázka běžela už před zavedením závazných potvrzení. Poslat ho můžete ručně.';
 }
 
-function najdiKrok(z, now) {
+function najdiKrok(z, now, smiOdmeny) {
   if (z.order_status === STORNO) {
     return {
       kod: 'stornovana', text: `Objednávka je stornovaná. Zrušte i poptávku${z.osloveni_id && !z.upleteno_at ? ', jinak pletařka plete dál' : ''}.`,
@@ -858,7 +942,7 @@ function najdiKrok(z, now) {
       naliehave: true, klicPripominky: 'bez-pletarky',
     };
   }
-  return z.potvrzeno_at || jeRucne(z) ? krokVyroby(z, now) : krokPotvrzeni(z, now);
+  return z.potvrzeno_at || jeRucne(z) ? krokVyroby(z, now, smiOdmeny) : krokPotvrzeni(z, now);
 }
 
 /**
@@ -893,8 +977,9 @@ function krokUzavrene(z) {
  * není vybraná, jinak
  *   kod        – krok (stornovana, bez-pletarky, nabidka, ceka-zaplaceni,
  *                nespolupracuje, nastaveni, souhlas, platnost, termin, prize,
- *                potvrzeni, odmena, na-ceste, balik, kod-neodesel, podani,
- *                kontrola, doplnit, poslat-prizi, odeslat-prizi, po-terminu, plete,
+ *                potvrzeni, na-ceste, balik, kod-neodesel, podani, kontrola,
+ *                doplnit, poslat-prizi, odeslat-prizi, po-terminu, plete, po
+ *                převzetí kroky odměny z krokOdmeny() a odmena-vyrizuje,
  *                u uzavřené objednavka-plati, objednavka-nevyrizena);
  *   text       – věta pro obsluhu;
  *   naliehave  – je na tahu obsluha (značka v seznamu poptávek);
@@ -903,11 +988,14 @@ function krokUzavrene(z) {
  *   zprava     – { druh, klic, data }, co má odejít pletařce, nebo null;
  *   pripominka – { klic, text }, co má jednou přijít obsluze, nebo null. Text
  *                nenese nic, co napsal člověk nebo vrátil cizí server.
+ *
+ * `smiOdmeny` = kdo se ptá, smí na Odměny pletařkám. Bez toho krok o odměně nenese
+ * částku, den ani tlačítko.
  */
-export function dalsiKrok(z, { now = new Date() } = {}) {
+export function dalsiKrok(z, { now = new Date(), smiOdmeny = false } = {}) {
   const uzavrena = UZAVRENE.includes(z.stav_poptavky);
   if (z.osloveni_id ? z.stav !== 'vybrana' : !uzavrena && !z.zaplaceno_at) return null;
-  const krok = uzavrena ? krokUzavrene(z) : najdiKrok(z, now);
+  const krok = uzavrena ? krokUzavrene(z) : najdiKrok(z, now, smiOdmeny);
   if (!krok) return null;
   const { kod, text, naliehave = false, tlacitko = null, zprava = null, klicPripominky, textPripominky = text } = krok;
   return {
@@ -956,7 +1044,11 @@ export const ZNACKY_KROKU = Object.freeze({
   termin: 'Domluvit termín',
   prize: 'Zkontrolovat přízi',
   potvrzeni: 'Potvrzení neodešlo',
-  odmena: 'Zaplatit odměnu',
+  odmena: 'Schválit odměnu',
+  'odmena-platba': 'Zaplatit odměnu',
+  'odmena-ucet': 'Změněné číslo účtu',
+  'odmena-nesouhlas': 'Doklad nesedí',
+  'odmena-zaplacena': 'Označit jako hotovou',
   'na-ceste': 'Balík nepřevzatý',
   balik: 'Balík zákazníkovi',
   'kod-neodesel': 'Číslo zásilky neodešlo',

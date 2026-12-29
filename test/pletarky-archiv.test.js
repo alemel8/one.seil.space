@@ -44,6 +44,7 @@ import { schvalitNabidku, udajeObjednavkyZFormulare } from '../src/nabidky-objed
 import { platnaDohoda } from '../src/pletarky-dohoda.js';
 import { zapsatDohodu } from '../src/pletarky-smlouva.js';
 import { zpracujZakazky } from '../src/pletarky-postup.js';
+import { bezOdmeny } from '../src/pletarky-odmeny.js';
 import { vymenitPletarku } from '../src/pletarky-vraceni.js';
 import { poDokonceniPoptavky, vybratPletarku, zrusitOsloveni } from '../src/pletarky-zakazky.js';
 import { zapomenOvereni } from '../src/ares.js';
@@ -298,7 +299,7 @@ describe('archiv nad databází a proti serveru', { skip: PRESKOCIT }, () => {
     await eshop('a');
     await eshop('b');
     const { podprojekt } = await projektSEshopy(sql, { firmaId: `archiv-firma-${r}`, nazev: `Archiv ${r}`, eshopy: [shop.a.id, shop.b.id] });
-    await uzivatel('spravce', { admin: true, povolit: ['ucetnictvi.poptavky-vse'] });
+    await uzivatel('spravce', { admin: true, povolit: ['ucetnictvi.poptavky-vse', 'ucetnictvi.odmeny-pletarek'] });
     await uzivatel('omezeny', { eshopy: [podprojekt.get(shop.a.id)] });
     await uzivatel('bezPrava', { zakazat: ['crm.pletarky'] });
     const nejstarsi = await poptavka({ created_at: new Date(0) });
@@ -313,6 +314,7 @@ describe('archiv nad databází a proti serveru', { skip: PRESKOCIT }, () => {
     await fotky.uklid();
     for (const f of soubory) await deleteAttachment(f);
     await sql`DELETE FROM notification_log WHERE event_type = 'pletarky_zakazka' AND split_part(event_key, ':', 2) = ANY(${zakazky.map(String)})`;
+    await sql`DELETE FROM pletarky_odmeny WHERE shop_id = ANY(${shopIds})`;
     await sql`DELETE FROM pletarky_archiv WHERE shop_id = ANY(${shopIds})`;
     await sql`DELETE FROM pletarky_stitky WHERE shop_id = ANY(${shopIds})`;
     await sql`DELETE FROM poptavky WHERE shop_id = ANY(${shopIds})`;
@@ -939,27 +941,31 @@ describe('archiv nad databází a proti serveru', { skip: PRESKOCIT }, () => {
     const zakazka = async (data) => {
       const [pl, jina] = [await pletarka(data), await pletarka()];
       const p = await poptavka();
-      await osloveni(p, pl, smlouva({ potvrzeni: null, potvrzeno_at: null, predano_at: kdy(-20), doruceno_at: kdy(-18) }));
+      const o = await osloveni(p, pl, smlouva({ potvrzeni: null, potvrzeno_at: null, predano_at: kdy(-20), doruceno_at: kdy(-18) }));
       await osloveni(p, jina, { stav: 'nevybrana' });
       await zaplacena(p);
       await sql`UPDATE poptavky SET stav = 'odeslana_zakaznikovi' WHERE id = ${p.id}`;
-      return { p, pl, jina };
+      return { p, pl, jina, o };
     };
     const uloz = async (p, zmeny) => {
       const pole = hodnotyFormulare(await detail(p, '?upravit=1'), 'formPoptavka');
       assert.equal((await u.spravce.post(`${POPTAVKY}/${p.id}`, { ...pole, ...zmeny })).headers.get('location'), await verejna(sql, `${POPTAVKY}/${p.id}?saved=1`));
     };
     const zpusoby = {
-      'z karty': async (p) => assert.match((await u.spravce.post(`${POPTAVKY}/${p.id}/pletarky/hotova`)).headers.get('location'), /saved=pletarky-hotova/),
-      'ze záznamu': (p) => uloz(p, { stav: 'hotova' }),
+      // Karta ji nabídne, až když je o odměně rozhodnuto.
+      'z karty': async ({ p, o }) => {
+        assert.equal((await bezOdmeny(sql, { osloveniId: o, duvod: 'Zkouška' })).ok, true);
+        assert.match((await u.spravce.post(`${POPTAVKY}/${p.id}/pletarky/hotova`)).headers.get('location'), /saved=pletarky-hotova/);
+      },
+      'ze záznamu': ({ p }) => uloz(p, { stav: 'hotova' }),
     };
     for (const [popis, dokonci] of Object.entries(zpusoby)) {
       const x = await zakazka();
-      await dokonci(x.p);
+      await dokonci(x);
       assert.equal((await sql`SELECT stav FROM poptavky WHERE id = ${x.p.id}`)[0].stav, 'hotova', popis);
       assert.deepEqual([await lhuta(x.pl), await lhuta(x.jina)], [pridejMesice(DNES, 24), den(30)], `${popis}: jen vybrané`);
       const bez = await zakazka({ souhlas: false });
-      await dokonci(bez.p);
+      await dokonci(bez);
       assert.equal(await lhuta(bez.pl), den(30), `${popis}: bez souhlasu platí dva roky od registrace`);
 
       // Uložit hotovou znovu lhůtu neposouvá, ani jiný stav.

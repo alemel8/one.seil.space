@@ -80,7 +80,7 @@ const SNIMEK = Object.freeze({
 /** Řádek nactiZakazky(): vybraná u zaplacené zakázky, závaznému potvrzení nic nebrání. */
 const zakazka = (data = {}) => ({
   poptavka_id: 'q1', cislo: 'POP26-0042', stav_poptavky: 'objednana', shop_id: 2, vyrizuje: null,
-  odkaz: ODKAZ, podminky_odkaz: PODMINKY, stitek_v_emailu: true,
+  odkaz: ODKAZ, podminky_odkaz: PODMINKY, penezenka_odkaz: '', faktury_email: '', stitek_v_emailu: true,
   osloveni_id: 17, pletarka_id: 'p1', stav: 'vybrana', cena_prace: 1500, termin: den(40), plati_do: null, odpoved_at: kdy(-5), rozhodnuto_at: kdy(-4),
   potvrdit_samo: true, potvrzeni: null, potvrzeno_at: null, zmeny: [], prize_prijata_dne: null, upleteno_at: null, doplnit_text: '', doplnit_at: null,
   zasilka_cislo: '', predano_at: null, doruceno_at: null, duvod_zruseni: '', prize_zpet_at: null, verze: ZNENI, stav_pred: null,
@@ -297,32 +297,26 @@ describe('co teď pro obsluhu', () => {
     assert.equal(sChybou({ pokusu: 3, pokus_at: new Date(NOW.getTime() - 11 * 60_000) }).text, 'Nepodařilo se odeslat: poslední pokus skončil bez výsledku');
   });
 
-  test('odměna: do 14 dnů od převzetí, nejpozději 30 dnů od předání; cena podle dohody', () => {
-    const potom = 'Potom poptávku označte jako Hotovou.';
+  test('odměna: do 14 dnů od převzetí, nejpozději 30 dnů od předání; na kartě začíná převzetím', () => {
+    const vyrizuje = ceka('odmena-vyrizuje', 'Kus je předaný. Odměnu vyřizuje ten, kdo má na starosti účetnictví.');
     const prevzato = { stav_poptavky: 'odeslana_zakaznikovi', predano_at: kdy(-6), doruceno_at: kdy(-3) };
-    assert.deepEqual(kratce(krok(potvrzena(prevzato))),
-      ceka('odmena', `Odměnu 1 500 Kč zaplaťte převodem do 21. 3. 2026. ${potom}`, { naliehave: true, tlacitko: 'hotova', pripominka: 'odmena' }));
+    assert.deepEqual(kratce(krok(potvrzena(prevzato))), vyrizuje);
+    assert.equal(splatnostOdmeny(potvrzena(prevzato)), den(11));
     assert.equal(splatnostOdmeny(potvrzena({ predano_at: kdy(-28), doruceno_at: kdy(-3) })), den(2), '30 dnů od předání je dřív');
     assert.equal(splatnostOdmeny(potvrzena({ doruceno_at: new Date('2026-03-10T23:30:00Z') })), den(15), 've 23:30 UTC je v Praze další den');
     assert.equal(splatnostOdmeny(potvrzena()), null);
-    // Zákazník si pro balík nepřišel: po 30 dnech ji dostane i tak.
-    const nevyzvednuto = { stav_poptavky: 'odeslana_zakaznikovi', predano_at: kdy(-30) };
-    assert.equal(kratce(krok(potvrzena(nevyzvednuto))).text, `Odměnu 1 500 Kč zaplaťte převodem do 10. 3. 2026. ${potom}`);
-    assert.equal(krok(potvrzena({ ...nevyzvednuto, predano_at: kdy(-29) })).kod, 'na-ceste');
-    assert.match(kratce(krok(potvrzena({ ...prevzato, zmeny: [{ cena: 1800, termin: den(50) }] }))).text, /^Odměnu 1 800 Kč zaplaťte/);
-    assert.match(kratce(krok(potvrzena({ ...prevzato, potvrzeni: { ...SNIMEK, pletarkaPlatceDph: true } }))).text, /^Odměnu 1 500 Kč bez DPH zaplaťte/);
+    // Zákazník si pro balík nepřišel: zakázka zůstává na cestě, odměnu dostane i tak.
+    assert.equal(krok(potvrzena({ stav_poptavky: 'odeslana_zakaznikovi', predano_at: kdy(-40) })).kod, 'na-ceste');
     // Převzetí, které zná jen objednávka: platí, až když v jejím balíku jel kus.
     const jenObjednavka = { stav_poptavky: 'odeslana_zakaznikovi', prevzato_at: kdy(-3) };
-    assert.equal(kratce(krok(potvrzena(jenObjednavka))).text, `Odměnu 1 500 Kč zaplaťte převodem do 21. 3. 2026. ${potom}`);
+    assert.deepEqual(kratce(krok(potvrzena(jenObjednavka))), vyrizuje);
+    assert.equal(splatnostOdmeny(potvrzena(jenObjednavka)), den(11));
     for (const jine of [{ stav_poptavky: 'prize_odeslana' }, { doruceni: 'prijemce' }, { na_miru: false }]) {
       assert.equal(splatnostOdmeny(potvrzena({ ...jenObjednavka, ...jine })), null, JSON.stringify(jine));
     }
-    // Rozjetá bez potvrzení: cena z nabídky, a když není, nevymýšlí se.
-    assert.match(kratce(krok(zakazka({ potvrdit_samo: false, ...prevzato, platce_dph: true }))).text, /^Odměnu 1 500 Kč bez DPH zaplaťte/);
-    assert.match(krok(zakazka({ potvrdit_samo: false, ...prevzato, cena_prace: null })).text, /^Odměnu zaplaťte převodem do 21\. 3\. 2026\./);
   });
 
-  test('na cestě: vrácený balík a 16 dnů bez převzetí připomene i odměnu', () => {
+  test('na cestě: vrácený balík a 16 dnů bez převzetí', () => {
     const jede = (data) => kratce(krok(potvrzena({ stav_poptavky: 'odeslana_zakaznikovi', predano_at: kdy(-2), tracking_number: CISLO_ZASILKY, ...data })));
     const klid = ceka('na-ceste', 'Balík je na cestě k zákazníkovi.');
     const bezDne = ceka('na-ceste', 'Chybí den, kdy pletařka kus předala. Zjistěte ho a zapište na kartě, podle něj se počítá, do kdy zaplatit odměnu. Když kus ještě neodešel, vraťte poptávku na Poslat zákazníkovi.',
@@ -331,12 +325,11 @@ describe('co teď pro obsluhu', () => {
     assert.deepEqual(jede({ predano_at: null }), klid, 'stav Odeslaná zákazníkovi stačí');
     assert.deepEqual(jede({ stav_poptavky: 'poslat_zakaznikovi' }), klid, 'předání stačí');
     assert.deepEqual(jede({ predano_at: kdy(-15) }), klid);
-    const odmena = 'dostane ji i tak.';
-    assert.deepEqual(jede({ predano_at: kdy(-16) }), ceka('na-ceste', `Zákazník balík nepřevzal ani po 16 dnech. Odměnu 1 500 Kč zaplaťte do 24. 3. 2026, ${odmena}`,
-      { naliehave: true, pripominka: 'nedoruceny' }));
+    for (const dnu of [16, 40]) {
+      assert.deepEqual(jede({ predano_at: kdy(-dnu) }), ceka('na-ceste', 'Zákazník balík nepřevzal ani po 16 dnech.', { naliehave: true, pripominka: 'nedoruceny' }), `${dnu}. den`);
+    }
     for (const stav of ['posted back', 'returned', 'rejected by recipient', 'reverse packet arrived']) {
-      assert.deepEqual(jede({ packet_status: stav }), ceka('na-ceste', `Balík se od zákazníka vrací. Odměnu 1 500 Kč zaplaťte do 7. 4. 2026, ${odmena}`,
-        { naliehave: true, pripominka: 'vraceny' }), stav);
+      assert.deepEqual(jede({ packet_status: stav }), ceka('na-ceste', 'Balík se od zákazníka vrací.', { naliehave: true, pripominka: 'vraceny' }), stav);
     }
     // V balíku objednávky je příze pro pletařku, nebo zboží odeslané před jejím výběrem: o kusu nic neříká.
     for (const bezKusu of [{ doruceni: 'prijemce' }, { na_miru: false }]) {
@@ -344,7 +337,7 @@ describe('co teď pro obsluhu', () => {
       assert.deepEqual(jede({ ...jiny, predano_at: null }), bezDne, 'tuhle zásilku nesledujeme');
       assert.deepEqual(jede({ ...jiny, predano_at: kdy(-15) }), klid);
       assert.deepEqual(jede({ ...jiny, predano_at: kdy(-16) }),
-        ceka('na-ceste', `Zjistěte, jestli zákazník balík převzal, a zapište ten den na kartě. Odměnu 1 500 Kč zaplaťte do 24. 3. 2026, ${odmena}`, { naliehave: true, pripominka: 'nedoruceny' }));
+        ceka('na-ceste', 'Zjistěte, jestli zákazník balík převzal, a zapište ten den na kartě.', { naliehave: true, pripominka: 'nedoruceny' }));
     }
     // Den smazala obsluha, nebo ho sledování nemá odkud vzít. Dokud se dopravce nikdo nezeptal, může ho doplnit.
     for (const data of [{ packet_status: 'arrived', packet_status_at: kdy(-20) }, { packet_status: 'received data', packet_status_at: kdy(-2) }, { tracking_number: '' }]) assert.deepEqual(jede({ ...data, predano_at: null }), bezDne, JSON.stringify(data));
@@ -362,7 +355,7 @@ describe('co teď pro obsluhu', () => {
       assert.deepEqual(jede({ packet_status: 'cancelled', predano_at: kdy(-dnu) }), zrusena, `zrušená, ${dnu}. den`);
     }
     assert.equal(krok(potvrzena({ stav_poptavky: 'odeslana_zakaznikovi', predano_at: kdy(-31), doruceno_at: kdy(-20), tracking_number: CISLO_ZASILKY, packet_status: 'received data' })).kod,
-      'odmena', 'poslala ho jinak a obsluha zapsala, kdy ho zákazník převzal');
+      'odmena-vyrizuje', 'poslala ho jinak a obsluha zapsala, kdy ho zákazník převzal');
     // Bez pletařky ani u zásilky, ve které kus není, to o kusu nic neříká.
     for (const data of [{ osloveni_id: null }, { doruceni: 'prijemce' }, { na_miru: false }]) assert.equal(jede({ ...data, packet_status: 'cancelled' }).text, 'Balík je na cestě k zákazníkovi.');
   });
@@ -490,7 +483,7 @@ describe('co teď pro obsluhu', () => {
       ['neznámý stav', { predano_at: kdy(-7), packet_status: 'unknown' }, zkontrolovat('na-ceste')],
       ['v balíku kus není', { predano_at: kdy(-7), doruceni: 'prijemce' }, klid], ['bez pletařky', { osloveni_id: null, cislo_od: kdy(-7) }, klid],
     ]) assert.deepEqual(jede(data), cekam, popis);
-    assert.equal(jede({ predano_at: kdy(-30) }).kod, 'odmena', '30 dnů po předání se odměna platí i tak');
+    assert.deepEqual(jede({ predano_at: kdy(-30) }), zkontrolovat('na-ceste'), '30 dnů po předání pořád nevíme, kde balík je');
   });
 
   test('kontrola fotek: slíbeno do 2 pracovních dnů, připomínka hned a další pracovní den', () => {
@@ -561,7 +554,7 @@ describe('co teď pro obsluhu', () => {
   ];
   const kZakaznikovi = { stav_poptavky: 'poslat_zakaznikovi', tracking_number: CISLO_ZASILKY };
   const PO_POTVRZENI = [
-    STORNO, ['odmena', { doruceno_at: kdy(-3) }], ['na-ceste', { predano_at: kdy(-2) }], ['balik', { ...kZakaznikovi, tracking_number: '' }],
+    STORNO, ['odmena-vyrizuje', { doruceno_at: kdy(-3) }], ['na-ceste', { predano_at: kdy(-2) }], ['balik', { ...kZakaznikovi, tracking_number: '' }],
     ['kod-neodesel', { ...kZakaznikovi, zpravy: [] }], ['podani', { ...kZakaznikovi, zpravy: [zprava('kod', CISLO_ZASILKY, { odeslano_at: NOW })] }],
     ['kontrola', { upleteno_at: kdy(-1) }], ['doplnit', { doplnit_text: 'Zapošijte prosím konce.' }],
     ['poslat-prizi', { stav_poptavky: 'objednana', ma_stitek: false }], ['odeslat-prizi', { stav_poptavky: 'objednana', ma_stitek: true }],
@@ -590,7 +583,7 @@ describe('co teď pro obsluhu', () => {
     const veta = 'Zakázka běžela už před zavedením závazných potvrzení. Poslat ho můžete ručně.';
     for (const [kod, data] of PO_POTVRZENI) {
       const k = krok(rozjeta(data));
-      assert.equal(k.poznamka, ['stornovana', 'odmena', 'na-ceste'].includes(kod) ? '' : veta, kod);
+      assert.equal(k.poznamka, ['stornovana', 'odmena-vyrizuje', 'na-ceste'].includes(kod) ? '' : veta, kod);
       assert.notEqual(k.zprava?.druh, 'potvrzeni');
     }
     for (const [kod, data] of PRED_POTVRZENIM.slice(3)) assert.equal(krok(rozjeta(data)).kod, 'poslat-prizi', `${kod}: samo nic neodejde`);
@@ -628,13 +621,15 @@ describe('co teď pro obsluhu', () => {
 
   test('značka do seznamu: krátká u každého kroku, kde je na tahu obsluha', () => {
     const bezPletarky = zakazka({ osloveni_id: null, pletarka_id: null, stav: null });
+    const odmena = (data) => ({ odmena: { stav: 'schvalena', k_vyplate: 1500, splatnost: den(5), zaplaceno: null, jiny_ucet: false, nesouhlas: false, ...data } });
     const kroky = [
       ...PRED_POTVRZENIM.map(([, d]) => zakazka(d)), ...PO_POTVRZENI.map(([, d]) => potvrzena(d)), bezPletarky,
       { ...bezPletarky, stav_poptavky: 'zrusena' }, potvrzena({ stav_poptavky: 'hotova' }),
       zakazka({ zaplaceno_at: null, payment_method: 'Dobírka' }), zakazka({ zpravy: [zprava('potvrzeni', '', { pokusu: 3, chyba: 'výpadek' })] }),
       potvrzena({ predano_at: kdy(-20) }), potvrzena({ ma_stitek: true, potvrzeni: { ...SNIMEK, prizeDo: den(4) } }), potvrzena({ ...kZakaznikovi, zpravy: [zprava('kod', CISLO_ZASILKY, { pokusu: 3, chyba: 'výpadek' })] }),
       potvrzena({ ...kZakaznikovi, zpravy: [zprava('kod', CISLO_ZASILKY, { odeslano_at: kdy(-7) })] }), potvrzena({ doplnit_text: 'Zapošijte prosím konce.', doplnit_at: kdy(-7) }),
-    ].map((z) => krok(z)).filter((k) => k.naliehave);
+      ...[{ udaje_chybi: [] }, odmena(), odmena({ jiny_ucet: true }), odmena({ nesouhlas: true }), odmena({ zaplaceno: DNES })].map((data) => potvrzena({ doruceno_at: kdy(-3), ...data })),
+    ].map((z) => dalsiKrok(z, { now: NOW, smiOdmeny: true })).filter((k) => k.naliehave);
     assert.deepEqual([...new Set(kroky.map((k) => k.kod))].sort(), Object.keys(ZNACKY_KROKU).sort(), 'každý naléhavý krok má značku a žádná nezbývá');
     for (const [kod, znacka] of Object.entries(ZNACKY_KROKU)) assert.ok(znacka.length > 0 && znacka.length <= 25 && !/[.\u2014]/.test(znacka), `${kod}: ${znacka}`);
   });
