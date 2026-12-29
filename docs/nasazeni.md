@@ -117,17 +117,18 @@ Práce pletařek (migrace 107 a 108):
 Zakázky na míru (migrace 112):
 
 - Před nasazením, ještě ve staré verzi, projděte Rozpracované poptávky ve stavu
-  Poslat zákazníkovi, jejichž objednávka má číslo zásilky. Když kus už odešel,
-  přepněte poptávku na Odeslaná zákazníkovi, vyřízenou na Hotová. U zbylých
-  pošle One SEIL do pár minut po startu pletařce sám e-mail „Kus můžete poslat“
-  s číslem zásilky a se štítkem zákazníka. Po nasazení je pozdě.
-- Dávno zaplacené zakázky označte jako Hotové, taky ještě před nasazením. Jinak
-  hned po něm přijdou výzvy zaplatit odměnu.
+  Poslat zákazníkovi. Když kus už odešel, přepněte poptávku na Odeslaná
+  zákazníkovi, vyřízenou na Hotová. U zbylých, jejichž objednávka má číslo
+  zásilky, pošle One SEIL do pár minut po startu pletařce sám e-mail „Kus můžete
+  poslat“ s číslem zásilky a se štítkem zákazníka. Po nasazení je pozdě.
+- Zakázky, u kterých jste pletařce odměnu už zaplatili, označte jako Hotové, taky
+  ještě před nasazením. Jinak hned po něm přijdou výzvy ji zaplatit.
 - Před nasazením projděte i odeslané a hotové zakázky na míru, jejichž objednávka
-  není vyřízená, a vyřiďte je ručně. Po nasazení se do pár minut vyřídí samy ty,
-  jejichž balík už dopravce převzal a není starší než 60 dnů. Když objednávka
-  nemá vydanou fakturu, vystaví se přitom a zákazník ji dostane e-mailem. Starší
-  se samy nevyřídí.
+  není vyřízená, a vyřiďte je ručně. Jen dobírky bez čísla zásilky a balíky, které
+  se vrátily, nechte na krok 6 po nasazení: k dobírce by stará verze založila nový
+  balík. Po nasazení se do pár minut vyřídí samy ty, jejichž balík už dopravce
+  převzal a není starší než 60 dnů. Když objednávka nemá vydanou fakturu, vystaví
+  se přitom a zákazník ji dostane e-mailem. Starší se samy nevyřídí.
 - Nasazovat, když nikdo nepracuje s nabídkami a poptávkami. Rozdělané úpravy
   poptávek před nasazením uložte a stránky zavřete. Starému kontejneru uložení
   nabídky po migraci skončí chybou, i víckrát po sobě; nic se nezapíše napůl.
@@ -142,8 +143,9 @@ Po nasazení téhož dne, v tomhle pořadí:
    posílat pletařce e-mailem. Odkaz na podmínky spolupráce a Přílohu nabídky
    (PDF) vyplňte, až bude nasazený i web a obě adresy na něm půjdou otevřít. Bez
    odkazu na podmínky závazná potvrzení neodcházejí.
-3. **Příze, které už odešly.** U zakázek rozjetých dřív, ke kterým jste přízi už
-   podali, klepněte na kartě na Příze odeslaná.
+3. **Příze, které už odešly.** Zakázky rozjeté dřív, ke kterým jste přízi už
+   podali, přepněte na Příze odeslaná: tlačítkem na kartě, a když tam není,
+   tužkou. Nový štítek nevytvářejte.
 4. **Kusy, které už odešly.** Poptávky Příze odeslaná, u kterých hotový kus už
    odešel, přepněte na Odeslaná zákazníkovi a na kartě opravte den předání.
    U poptávek Odeslaná zákazníkovi bez dne předání ho zapište ručně (Kus předán
@@ -155,8 +157,9 @@ Po nasazení téhož dne, v tomhle pořadí:
 6. **Hotové a zrušené poptávky z dřívějška.** V seznamu na záložce Uzavřené má
    značku „Vyřídit objednávku“ hotová zakázka, jejíž objednávka ještě není
    Vyřízena, a „Stornovat objednávku“ zrušená, jejíž objednávka pořád platí.
-   Otevřete je a udělejte, co říká karta. Dokud je objednávka otevřená, zůstává
-   příze ve skladu rezervovaná.
+   Otevřete je a udělejte, co říká karta. Když zákazník o zrušení dávno ví,
+   odškrtněte v okně storna Poslat zákazníkovi e-mail o stornu. Dokud je
+   objednávka otevřená, zůstává příze ve skladu rezervovaná.
 
 Sledování zásilek si samo dohledá balíky s hotovým kusem u objednávek mladších
 60 dnů a zapíše k nim předání a převzetí. Hned potom proto může přijít

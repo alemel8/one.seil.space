@@ -156,9 +156,17 @@ describe('co teď pro obsluhu', () => {
     const zaplacena = ceka('objednavka-plati', 'Objednávka 2600123 je zaplacená a pořád platí. Stornujte ji a vraťte zákazníkovi peníze.', { naliehave: true });
     const nezaplacena = ceka('objednavka-plati', 'Objednávka 2600123 pořád platí. Stornujte ji.', { naliehave: true });
     assert.deepEqual(kratce(zrusena()), zaplacena);
-    assert.deepEqual(kratce(zrusena({ order_status: 'Vyřízena' })), zaplacena, 'platí i vyřízená');
     assert.deepEqual(kratce(zrusena({ zaplaceno_at: null })), nezaplacena);
     assert.deepEqual(kratce(zrusena({ zaplaceno_at: null, payment_method: 'Dobírka' })), nezaplacena);
+    // Vyřízená nebo doručená: kus zákazník mít může, storno a vrácení peněz by bylo omylem.
+    const mozna = ceka('objednavka-plati', 'Když má zákazník kus u sebe, zkontrolujte, že pletařka dostala odměnu, a přepněte poptávku na Hotová. Když kus nemá, stornujte objednávku 2600123 a vraťte mu, co zaplatil a ještě nemá zpátky.', { naliehave: true });
+    const dobirka = { payment_method: 'Dobírka', zaplaceno_at: null };
+    for (const data of [{ order_status: 'Vyřízena' }, { order_status: 'Vyřízena', packet_status: 'departed' }, { order_status: 'Vyřízena', ...dobirka }, { prevzato_at: kdy(-2) }]) {
+      assert.deepEqual(kratce(zrusena(data)), mozna, JSON.stringify(data));
+    }
+    // Vrací se, nebo je doručený balík s přízí pro pletařku: kus zákazník nemá.
+    for (const packet_status of ['posted back', 'returned']) assert.deepEqual(kratce(zrusena({ order_status: 'Vyřízena', packet_status, prevzato_at: kdy(-2) })), zaplacena, packet_status);
+    assert.deepEqual(kratce(zrusena({ doruceni: 'prijemce', prevzato_at: kdy(-2) })), zaplacena);
     for (const zaplaceno_at of [null, kdy(-1)]) assert.equal(zrusena({ order_status: 'Stornována', zaplaceno_at }), null);
     assert.equal(zrusena({ order_id: null, order_number: null, order_status: null, nabidka_id: null, zaplaceno_at: null }), null, 'bez objednávky');
     assert.equal(zrusena().poznamka, '');
@@ -170,6 +178,15 @@ describe('co teď pro obsluhu', () => {
     assert.deepEqual(kratce(hotova()), nevyrizena);
     assert.deepEqual(kratce(hotova({ doruceni: 'prijemce', payment_method: 'Dobírka', zaplaceno_at: null })), nevyrizena, 'kus jel mimo balík objednávky');
     assert.deepEqual(kratce(hotova({ osloveni_id: null, pletarka_id: null, stav: null })), nevyrizena, 'i bez vybrané pletařky');
+    // Balík se vrací: vyřízením by zákazníkovi přišlo, že je zásilka na cestě. V balíku s přízí kus není.
+    const vraciSe = { ...nevyrizena, text: 'Balík objednávky 2600123 se od zákazníka vrací. Domluvte se s ním, a když kus nechce, objednávku stornujte.' };
+    assert.deepEqual(kratce(hotova({ packet_status: 'returned' })), vraciSe);
+    assert.deepEqual(kratce(hotova({ packet_status: 'posted back', payment_method: 'Dobírka', zaplaceno_at: null })), vraciSe);
+    assert.deepEqual(kratce(hotova({ packet_status: 'returned', doruceni: 'prijemce' })), nevyrizena);
+    // Nezaplacenou převodem vyřídit nejde. Objednávka připojená ručně platbu neukazuje, i když je zaplacená.
+    assert.deepEqual(kratce(hotova({ zaplaceno_at: null })),
+      { ...nevyrizena, text: 'Objednávka 2600123 čeká na platbu. Když zákazník zaplatil, přepněte její zálohovou fakturu na Zaplacena a objednávku na Vyřízena.' });
+    assert.deepEqual(kratce(hotova({ zaplaceno_at: null, nabidka_id: null })), nevyrizena);
     for (const order_status of ['Vyřízena', 'Stornována']) assert.equal(hotova({ order_status }), null, order_status);
     assert.equal(hotova({ order_id: null, order_number: null, order_status: null, nabidka_id: null, zaplaceno_at: null }), null, 'bez objednávky');
     // Zakázce rozjeté bez závazného potvrzení už ho nikdo neposílá.

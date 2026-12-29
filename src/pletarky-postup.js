@@ -840,23 +840,32 @@ function najdiKrok(z, now) {
 
 /**
  * Uzavřená poptávka, jejíž objednávka v e-shopu zůstala otevřená. U zrušené pořád
- * platí a zákazník čeká na kus, který nikdo neplete. U hotové se sama nevyřídila,
- * protože kus jel mimo její balík, a příze zůstává ve skladu rezervovaná. Jen
- * říká, co udělat na detailu objednávky. Jinak null, je hotovo.
+ * platí a zákazník čeká na kus, který nikdo neplete. Když je vyřízená nebo její
+ * balík převzal, kus už mít může a storno by bylo omylem: rozhodne obsluha. Odměnu
+ * u zrušené zakázky nic jiného nepřipomene. U hotové se objednávka sama nevyřídila,
+ * protože kus jel mimo její balík, balík se vrací nebo není zaplacená, a příze
+ * zůstává ve skladu rezervovaná. Jen říká, co udělat. Jinak null, je hotovo.
  */
 function krokUzavrene(z) {
   if (!z.order_id || z.order_status === STORNO) return null;
+  const vraciSe = balikNeseKus(z) && STAVY_ZPET.includes(z.packet_status);
   if (z.stav_poptavky === 'zrusena') {
+    const muzeHoMit = !vraciSe && (z.order_status === VYRIZENA || (balikNeseKus(z) && z.prevzato_at));
     return {
       kod: 'objednavka-plati', naliehave: true,
-      text: z.zaplaceno_at ? `Objednávka ${z.order_number} je zaplacená a pořád platí. Stornujte ji a vraťte zákazníkovi peníze.`
+      text: muzeHoMit ? `Když má zákazník kus u sebe, zkontrolujte, že pletařka dostala odměnu, a přepněte poptávku na Hotová. Když kus nemá, stornujte objednávku ${z.order_number} a vraťte mu, co zaplatil a ještě nemá zpátky.`
+        : z.zaplaceno_at ? `Objednávka ${z.order_number} je zaplacená a pořád platí. Stornujte ji a vraťte zákazníkovi peníze.`
         : `Objednávka ${z.order_number} pořád platí. Stornujte ji.`,
     };
   }
   if (z.order_status === VYRIZENA) return null;
+  // Platbu zná jen objednávka z nabídky, u připojené ručně je zaplaceno_at prázdné vždycky.
+  const cekaNaPlatbu = z.nabidka_id && z.payment_method === 'Bankovní převod' && !z.zaplaceno_at;
   return {
     kod: 'objednavka-nevyrizena', naliehave: true,
-    text: `Objednávka ${z.order_number} ještě není vyřízená. Otevřete ji a přepněte na Vyřízena.`,
+    text: vraciSe ? `Balík objednávky ${z.order_number} se od zákazníka vrací. Domluvte se s ním, a když kus nechce, objednávku stornujte.`
+      : cekaNaPlatbu ? `Objednávka ${z.order_number} čeká na platbu. Když zákazník zaplatil, přepněte její zálohovou fakturu na Zaplacena a objednávku na Vyřízena.`
+      : `Objednávka ${z.order_number} ještě není vyřízená. Otevřete ji a přepněte na Vyřízena.`,
   };
 }
 

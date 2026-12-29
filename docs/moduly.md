@@ -1996,7 +1996,9 @@ s rozepsaným textem se zeptá.
   a tlačítko Příze odeslaná, nic ale nezakážou;
 - u **hotové a zrušené poptávky** mluví rámeček jen o objednávce, která po ní
   zůstala otevřená (`krokUzavrene()`): u zrušené, že pořád platí a je potřeba ji
-  stornovat (zaplacenou i s vrácením peněz), u hotové, že ještě není vyřízená.
+  stornovat (zaplacenou i s vrácením peněz), a když je vyřízená nebo doručená, ať
+  se podívá, jestli kus nemá zákazník; u hotové, že ještě není vyřízená, čeká na
+  platbu, nebo se její balík vrací.
   Tlačítko Otevřít objednávku ji jen otevře. V seznamu má taková poptávka značku,
   upozornění nepřijde;
 - dotazy pletařek, které čekají na odpověď, pod zakázkou (níž, Dotazy
@@ -2456,8 +2458,7 @@ a napíše, co se stane. Když ho zavřete, nestane se nic.
    klepnutím zvětšíte.
    - Kus je v pořádku: pokračujte bodem 9.
    - Něco chybí: **Vrátit k doplnění…** a napište co. Pletařce to přijde e-mailem
-     tak, jak to napíšete. Fotky, které potom přidá, poznáte podle „Přibylo po
-     vrácení“.
+     tak, jak to napíšete. Fotky, které potom přidá, najdete na konci řady.
 9. **Pošlete kus zákazníkovi** tlačítkem **Poslat zákazníkovi**. Vznikne zásilka na
    jméno zákazníka a pletařce odejde e-mail „Kus můžete poslat“ s číslem zásilky
    a se štítkem. Balík zabalí a podá ona.
@@ -2498,10 +2499,11 @@ zapíšete za ni:
   Výměnu omylem vrátí **Vrátit zakázku téže pletařce**.
 - **Zákazník zakázku ruší.** Stornujte objednávku, a když zaplatil, vraťte mu
   peníze. Co teď pak nabídne **Zrušit poptávku** a pletařka dostane e-mail, že
-  zakázka končí a co bude s odměnou. Když zákazník odmítne dřív, než nabídku
-  schválí, přepněte poptávku tužkou na **Zrušená**. Pletařky, které čekají, i ta
-  vybraná dostanou e-mail. Zrušená poptávka objednávku nestornuje: dokud platí,
-  karta to nahoře připomíná.
+  zakázka končí a co bude s odměnou. Tu jí zaplaťte sami, karta ji u zrušené
+  zakázky nepřipomene. Když zákazník odmítne dřív, než nabídku schválí, přepněte
+  poptávku tužkou na **Zrušená**. Pletařky, které čekají, i ta vybraná dostanou
+  e-mail. Zrušená poptávka objednávku nestornuje: dokud platí, karta to nahoře
+  připomíná.
 - **Vybraná pletařka přestala spolupracovat**, nebo chce skončit úplně: hned ji
   v CRM přepněte na Nespolupracuje, nové poptávky jí přestanou chodit. Když
   zakázku dokončí, nic neměňte, jen závazné potvrzení, které jí ještě neodešlo,
