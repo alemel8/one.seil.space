@@ -5,6 +5,7 @@ import { rezimUprav } from '../upravy.js';
 import { jenDatum } from '../prazsky-cas.js';
 import { parametr, strankovani } from '../strankovani.js';
 import { bezpecnyNavrat } from '../navrat.js';
+import { bezVzorce, bunkaCsv } from '../csv.js';
 import { filtrDokladu, podminkyFiltru } from '../filtr-dokladu.js';
 import {
   KATEGORIE_ODMEN, KODY_DOKLADU_ODMENY, STAVY_UCTENKY_ODMENY, VETY_DOKLADU_ODMENY, meniZamcene, vazbaUctenky, vazbaUctenkySql,
@@ -356,6 +357,8 @@ Kategorie PHM použij u nákupu pohonných hmot, Reprezentace u pohoštění, ob
   // Účtenku u odměny pletařky ne: obsluha skončí na jejím detailu s větou proč.
   fastify.post('/ucetnictvi/uctenky/:id/smazat', async (request, reply) => {
     const { chyba, soubor } = await sql.begin(async (tx) => {
+      // Pohyb před účtenkou, jako párování v Bance: smazání z něj odkaz odebírá a v opačném pořadí by se zablokovaly.
+      await tx`SELECT 1 FROM accounting_bank_transactions WHERE matched_receipt_id = ${request.params.id} FOR UPDATE`;
       const [prev] = await tx`SELECT attachment_path FROM receipts WHERE id = ${request.params.id} FOR UPDATE`;
       const vazba = prev ? await vazbaUctenky(tx, request.params.id) : null;
       if (vazba) return { chyba: KODY_DOKLADU_ODMENY[vazba] };
@@ -390,9 +393,11 @@ Kategorie PHM použij u nákupu pohonných hmot, Reprezentace u pohoštění, ob
   // peníze odešly z účtu. Rozřazení řeší buildPohodaXml podle payment_method.
   fastify.post('/ucetnictvi/uctenky/pohoda-xml', async (request, reply) => {
     const ids = [].concat(request.body?.ids || []).map(Number).filter(Boolean);
+    // Doklad o odměně pletařky se platí pod symbolem odměny, ne pod svým číslem.
+    const sloupce = sql`*, (SELECT odm.vs FROM pletarky_odmeny odm WHERE odm.receipt_id = receipts.id AND odm.druh = 'doklad') AS vs_odmeny`;
     const receipts = ids.length > 0
-      ? await sql`SELECT * FROM receipts WHERE id = ANY(${ids}) AND status <> 'Storno' ORDER BY receipt_date DESC`
-      : await sql`SELECT * FROM receipts WHERE status <> 'Storno' ORDER BY receipt_date DESC`;
+      ? await sql`SELECT ${sloupce} FROM receipts WHERE id = ANY(${ids}) AND status <> 'Storno' ORDER BY receipt_date DESC`
+      : await sql`SELECT ${sloupce} FROM receipts WHERE status <> 'Storno' ORDER BY receipt_date DESC`;
 
     const plain = txt => reply.code(400).type('text/plain; charset=utf-8').send(txt);
 
@@ -428,7 +433,8 @@ Kategorie PHM použij u nákupu pohonných hmot, Reprezentace u pohoštění, ob
     const rows = await sql`SELECT * FROM receipts ORDER BY receipt_date DESC, id DESC`;
     const header = 'ID,Číslo,Dodavatel,IČO,Základ,DPH,Celkem,Měna,Datum,Kategorie,Úhrada,Odpočet DPH,Agenda POHODA,Stav,Poznámka,Interní číslo\n';
     const lines = rows.map(r => [
-      r.id, r.number || '', r.vendor, r.vendor_ico || '',
+      // Jméno na Dokladu o odměně si píše pletařka sama. Ostatní řádky zůstávají, jak jsou.
+      r.id, r.number || '', r.category === KATEGORIE_ODMEN ? bunkaCsv(bezVzorce(r.vendor)) : r.vendor, r.vendor_ico || '',
       r.amount, r.vat_amount, r.total_amount, r.currency,
       r.receipt_date, r.category,
       r.payment_method || 'Hotovost',

@@ -32,6 +32,7 @@ import { cilPrijateFaktury, popisPravidel } from '../cil-prijate-faktury.js';
 import { doplnDodavateleTise, zmenaDodavatele } from '../dodavatel-faktury.js';
 import { dokladFaktury, dokladyPoplatku } from '../interni-doklady.js';
 import { KODY_DOKLADU_ODMENY, VETY_DOKLADU_ODMENY, meniZamcene, vazbaFaktury, vazbaFakturySql } from '../doklad-odmeny.js';
+import { upravitFakturu } from '../pletarky-odmeny.js';
 import { balikPoPripojeniPohybu } from '../balik-po-zaplaceni.js';
 import { potvrzeniPoPripojeniPohybu } from '../potvrzeni-platby.js';
 import {
@@ -1872,7 +1873,8 @@ export default async function invoicesRoutes(fastify) {
     // Jiné IČO nebo DIČ je jiný dodavatel: firma v CRM se určí znovu (níž).
     const jinyDodavatel = Boolean(pred) && zmenaDodavatele(pred, { ico, dic: b.supplier_dic });
     try {
-      const chyba = await sql.begin(async (tx) => {
+      // Opravené číslo dostane i odměna, ke které je přiřazená.
+      const chyba = await upravitFakturu(sql, request.params.id, async (tx) => {
         // Jestli je u odměny, se zjistí až pod zámkem: ta si fakturu zamyká, než si ji přiřadí.
         const [ted] = await tx`
           SELECT amount, vat_amount, total_amount, currency, status FROM accounting_invoices WHERE id = ${request.params.id} AND type = 'received' FOR UPDATE

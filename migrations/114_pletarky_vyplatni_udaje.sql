@@ -108,6 +108,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS pletarky_odmeny_receipt_idx ON pletarky_odmeny
   WHERE receipt_id IS NOT NULL AND stav <> 'storno' AND druh <> 'drive';
 CREATE UNIQUE INDEX IF NOT EXISTS pletarky_odmeny_invoice_idx ON pletarky_odmeny (invoice_id)
   WHERE invoice_id IS NOT NULL AND stav <> 'storno' AND druh <> 'drive';
+-- Odměny jednoho dokladu i se zrušenými a staršími: ptá se na ně každá úprava dokladu,
+-- seznam, náklady i cizí klíče (migrace 115 a 116).
+CREATE INDEX IF NOT EXISTS pletarky_odmeny_uctenka_idx ON pletarky_odmeny (receipt_id) WHERE receipt_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS pletarky_odmeny_faktura_idx ON pletarky_odmeny (invoice_id) WHERE invoice_id IS NOT NULL;
 -- Peněženka účtu a odměny u poptávky.
 CREATE INDEX IF NOT EXISTS pletarky_odmeny_contact_idx ON pletarky_odmeny (contact_id, shop_id);
 CREATE INDEX IF NOT EXISTS pletarky_odmeny_poptavka_idx ON pletarky_odmeny (poptavka_id);

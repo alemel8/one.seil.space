@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <%
   // Doklad o odměně pletařky bez IČO, nebo vyúčtování, které za pletařku s IČO
-  // vystavuje SEIL jako odběratel. Všechno kromě smlouvy je z řádku odměny
-  // (snímek v den schválení), takže doklad vyjde pokaždé stejně.
+  // vystavuje SEIL jako odběratel. Všechno kromě objednatele a jména schvalujícího
+  // je z řádku odměny (snímek v den schválení), takže doklad vyjde pokaždé stejně.
   const p = odmena.prijemce;
   const vyuctovani = odmena.druh === 'vyuctovani';
   const nazev = vyuctovani ? 'Vyúčtování' : 'Doklad o odměně za dílo';

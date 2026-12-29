@@ -28,10 +28,12 @@ import {
 } from './pomocnici/odmeny.js';
 import {
   bezOdmeny, keSchvaleni, nabidkaDokladu, podkladySchvaleni, priraditFakturu, procOdmenaNejde, schvalitOdmenu, ulozNesouhlas, ulozUdaje,
-  ulozVyuctovani, uzVyplaceno, vyriditNesouhlas, vzitPlatbuZpet, zapsatPlatbu, zrusitOdmenu,
+  ulozVyuctovani, upravitFakturu, uzVyplaceno, vyriditNesouhlas, vzitPlatbuZpet, zapsatPlatbu, zrusitOdmenu,
 } from '../src/pletarky-odmeny.js';
-import { smazatPletarku } from '../src/pletarky.js';
+import { smazatPletarku, ulozPletarku } from '../src/pletarky.js';
 import { vratitZakazku } from '../src/pletarky-vraceni.js';
+import { zrusitOsloveni } from '../src/pletarky-zakazky.js';
+import { zapisUdalost } from '../src/poptavky.js';
 import { NEJISTE, nactiZakazky } from '../src/pletarky-postup.js';
 import { zapomenOvereni } from '../src/ares.js';
 import { pridejDny } from '../src/prazsky-cas.js';
@@ -90,6 +92,15 @@ describe('odměny', { skip: PRESKOCIT }, () => {
   const znacka = async () => ({ brand: { ...shop, id: shop.id } });
   const zrus = (id, volby = {}, db = sql) => zrusitOdmenu(db, { id, duvod: 'Špatná částka', uzivatelId: kdo, now: NOW, znacka, ...posta(), ...volby });
   const zamekPoptavky = (x) => (tx) => tx`SELECT 1 FROM poptavky WHERE id = ${x.p.id} FOR UPDATE`;
+  /** Zrušení poptávky jako v uložení záznamu: stav, historie a oslovení v jedné transakci. Potom se posune na předvčerejšek testu. */
+  const zrusPoptavku = (x) => sql.begin(async (tx) => {
+    const [{ stav }] = await tx`SELECT stav FROM poptavky WHERE id = ${x.p.id} FOR UPDATE`;
+    await tx`UPDATE poptavky SET stav = 'zrusena' WHERE id = ${x.p.id}`;
+    await zapisUdalost(tx, x.p.id, 'stav', 'Stav: zrušena', { z: stav, na: 'zrusena' }, kdo);
+    await zrusitOsloveni(tx, x.p.id, { uzivatelId: kdo });
+    await tx`UPDATE poptavky_udalosti SET created_at = ${kdy(-2)} WHERE poptavka_id = ${x.p.id} AND created_at = NOW()`;
+    await tx`UPDATE poptavky_pletarky SET rozhodnuto_at = ${kdy(-2)} WHERE poptavka_id = ${x.p.id} AND rozhodnuto_at = NOW()`;
+  });
   /** Na odmítnutý zápis nesmí přibýt nic. */
   async function nicNepribylo(popis, zapis, ceka) {
     const pred = await od.pocty();
@@ -125,13 +136,13 @@ describe('odměny', { skip: PRESKOCIT }, () => {
       const o = await od.odmena(vysledek.id);
       assert.deepEqual(vysledek, { ok: true, id: Number(o.id), publicId: o.public_id, cislo });
 
-      const vs = cislo.replace(/\D/g, '');
+      const vs = `99${cislo.replace(/\D/g, '')}`;
       const { id, public_id: _, created_at: __, receipt_id: uctenkaId, ...radek } = o;
       assert.deepEqual(radek, {
         shop_id: shop.id, contact_id: x.pl.contact_id, pletarka_id: x.pl.id, osloveni_id: String(x.o), poptavka_id: x.p.id, poptavka_cislo: x.p.cislo,
         nazev: 'Čepice', stav: 'schvalena', druh: 'doklad', cislo, vs, castka: '800.00', k_vyplate: '800.00', duvod: '',
         predmet: 'Upletení kusu z příze objednatele: čepice, 1 kus', predano: den(-20), vystaveno: DNES, splatnost: DNES,
-        prijemce: { ...UDAJE, ico: '', platceDph: false, zivnost: null, ujednano: null },
+        prijemce: { ...UDAJE, ico: '', platceDph: false, zivnost: null, ujednano: null, smlouva: { potvrzena: den(-40) } },
         invoice_id: null, vyplaceno_dne: null, vyplaceno_duvod: '', nesouhlas_text: '', nesouhlas_at: null, schvalil: kdo, schvaleno_at: NOW,
         zrusil: null, zruseno_at: null, duvod_zruseni: '', odeslano_at: null, pokus_at: null, pokusu: 0, chyba: '',
       }, 'splatnost podle převzetí uplynula, na dokladu je dnešek');
@@ -166,6 +177,7 @@ describe('odměny', { skip: PRESKOCIT }, () => {
       assert.equal(o.vs.length, 10, 'symbol má nejvýš 10 číslic');
       assert.deepEqual(o.prijemce, {
         ...UDAJE, narozeni: null, ico: ICO, platceDph: false, zivnost: 'plati', ujednano: { kdy: kdy(-50).toISOString(), zneni: '2026-12-28' },
+        smlouva: { potvrzena: den(-40) },
       });
       const f = await od.fakturaPodleId(o.invoice_id);
       assert.deepEqual({
@@ -272,7 +284,7 @@ describe('odměny', { skip: PRESKOCIT }, () => {
       }
     });
 
-    test('splatnost: převzetí + 14, předání + 30, zrušená bez předání schválení + 14, po lhůtě dnešek', async () => {
+    test('splatnost: převzetí + 14, předání + 30, zrušená schválení + 14 a po předání nejvýš do 30 dnů od něj, po lhůtě dnešek', async () => {
       const zrusena = { stav: 'zrusena', osloveni: { stav: 'zrusena', rozhodnuto_at: kdy(-2), predano_at: null, doruceno_at: null } };
       for (const [popis, volby, splatnost, now = NOW] of [
         ['převzetí', { osloveni: { predano_at: kdy(-5), doruceno_at: kdy(-3) } }, den(11)],
@@ -280,7 +292,11 @@ describe('odměny', { skip: PRESKOCIT }, () => {
         ['po lhůtě', { osloveni: { predano_at: kdy(-40), doruceno_at: kdy(-38) } }, DNES],
         ['poslední den lhůty', { osloveni: { predano_at: kdy(-20), doruceno_at: kdy(-14) } }, DNES],
         ['zrušená bez předání', zrusena, den(14)],
-        ['zrušená po předání', { ...zrusena, osloveni: { ...zrusena.osloveni, predano_at: kdy(-10) } }, den(20)],
+        // Převzetí po zrušení už nikdo nesleduje.
+        ['zrušená po předání', { ...zrusena, osloveni: { ...zrusena.osloveni, predano_at: kdy(-10) } }, den(14)],
+        ['zrušená, 30 dnů od předání je dřív', { ...zrusena, osloveni: { ...zrusena.osloveni, predano_at: kdy(-20) } }, den(10)],
+        ['zrušená, 30 dnů od předání uplynulo', { ...zrusena, osloveni: { ...zrusena.osloveni, predano_at: kdy(-40) } }, DNES],
+        ['zrušená po převzetí', { ...zrusena, osloveni: { ...zrusena.osloveni, predano_at: kdy(-3), doruceno_at: kdy(-1) } }, den(13)],
         // Ve 23:30 UTC je v Praze další den.
         ['po půlnoci', zrusena, '2027-03-25', new Date('2027-03-10T23:30:00Z')],
         // Od neděle 28. 3. platí letní čas, 29. 3. v Praze začíná už ve 22:00 UTC.
@@ -343,8 +359,21 @@ describe('odměny', { skip: PRESKOCIT }, () => {
       await nicNepribylo('mezitím přibylo IČO', zapis({ zmeneno: nove }), konflikt('zmeneno'));
       await nicNepribylo('vlastní fakturu systém nevystaví', zapis({ zmeneno: nove, druh: 'faktura' }), konflikt('faktura'));
       await sql`UPDATE pletarky SET ico = '' WHERE id = ${x.pl.id}`;
-      const o = await od.odmena((await zapis({ zmeneno: nove })()).id);
+      const o = await od.odmena((await zapis({ zmeneno: nove, ico: '' })()).id);
       assert.deepEqual([o.prijemce.ucet, o.prijemce.iban], [JINY_UCET, JINY_IBAN]);
+    });
+
+    test('jiné IČO mezi zobrazením a potvrzením vyúčtování', async () => {
+      const x = await od.zakazka(shop, S_VYUCTOVANIM);
+      const { doklad, zmeneno } = await od.stranka(x);
+      const zapis = (ico) => schvalitOdmenu(sql, { osloveniId: x.o, castka: 800, druh: doklad, zmeneno, ico, now: NOW, ares: aresNaoko() });
+      const nove = '25596641';
+      assert.equal((await ulozPletarku(sql, x.pl.id, { ico: nove })).ok, true);
+      assert.deepEqual(await od.stranka(x), { doklad, zmeneno }, 'druh ani verze údajů to nepoznají');
+      await nicNepribylo('IČO ze stránky', () => zapis(ICO), konflikt('zmeneno'));
+      await nicNepribylo('stránka IČO neukázala', () => zapis(''), konflikt('zmeneno'));
+      const o = await od.odmena((await zapis(nove)).id);
+      assert.deepEqual([o.prijemce.ico, (await od.fakturaPodleId(o.invoice_id)).supplier_ico], [nove, nove]);
     });
 
     test('odvolaný souhlas s vyúčtováním mezi zobrazením a potvrzením', async () => {
@@ -428,7 +457,7 @@ describe('odměny', { skip: PRESKOCIT }, () => {
         await sql`INSERT INTO interni_rady (druh, rok, posledni) VALUES ('OD', 52, 998)`;
         const cisla = [];
         for (let i = 0; i < 3; i++) cisla.push(await od.odmena((await od.schval(await od.zakazka(shop), { now })).id));
-        assert.deepEqual(cisla.map((o) => [o.cislo, o.vs]), [['OD52-0999', '520999'], ['OD52-1000', '521000'], ['OD52-1001', '521001']]);
+        assert.deepEqual(cisla.map((o) => [o.cislo, o.vs]), [['OD52-0999', '99520999'], ['OD52-1000', '99521000'], ['OD52-1001', '99521001']]);
       });
     });
 
@@ -532,16 +561,36 @@ describe('odměny', { skip: PRESKOCIT }, () => {
       ]) {
         const x = await od.zakazka(shop, volby);
         const f = await od.faktura(sloupce);
+        const { total_amount: celkem } = await od.fakturaPodleId(f.id);
         await nicNepribylo(popis, () => prirad(x, f), { ...jinak, rozdily });
-        await nicNepribylo(`${popis}, jiné potvrzení`, () => prirad(x, f, { potvrzeno: 'on', duvod: DUVOD }), { ...jinak, rozdily });
-        await nicNepribylo(`${popis} bez důvodu`, () => prirad(x, f, { potvrzeno: true }), { chyba: 'neplatna-data', chyby: { duvod: 'povinne' } });
-        const { id } = await prirad(x, f, { potvrzeno: true, duvod: DUVOD });
+        await nicNepribylo(`${popis}, jiné potvrzení`, () => prirad(x, f, { potvrzeno: 'on', duvod: DUVOD, celkem, rozdily }), { ...jinak, rozdily });
+        await nicNepribylo(`${popis} bez důvodu`, () => prirad(x, f, { potvrzeno: true, celkem, rozdily }), { chyba: 'neplatna-data', chyby: { duvod: 'povinne' } });
+        for (const [proc, videno] of [
+          ['částka chybí', { rozdily }], ['prázdná částka', { celkem: '', rozdily }], ['jiná částka', { celkem: '1.00', rozdily }],
+          ['částka o haléř jiná', { celkem: (Number(celkem) + 0.01).toFixed(2), rozdily }], ['bez rozdílů', { celkem }], ['jeden rozdíl navíc', { celkem, rozdily: rozdily.slice(1) }],
+        ]) await nicNepribylo(`${popis}, ${proc}`, () => prirad(x, f, { potvrzeno: true, duvod: DUVOD, ...videno }), konflikt('zmeneno'));
+        const { id } = await prirad(x, f, { potvrzeno: true, duvod: DUVOD, celkem, rozdily: rozdily.length > 1 ? rozdily : rozdily[0] });
         const o = await od.odmena(id);
-        assert.deepEqual([o.duvod, o.k_vyplate], [DUVOD, (await od.fakturaPodleId(f.id)).total_amount], popis);
+        assert.deepEqual([o.duvod, o.k_vyplate], [DUVOD, celkem], popis);
       }
       const x = await od.zakazka(shop, S_ICO);
       const f = await od.faktura({ supplier_ico: `CZ ${ICO}` });
       assert.equal((await prirad(x, f)).ok, true, 'IČO se zapisuje různě');
+    });
+
+    test('faktura se mezi zobrazením a potvrzením změnila: jinou částku nikdo nepotvrdil', async () => {
+      const x = await od.zakazka(shop, S_ICO);
+      const f = await od.faktura({ amount: 850, total_amount: 850 });
+      const videno = { potvrzeno: true, duvod: DUVOD, celkem: (await od.fakturaPodleId(f.id)).total_amount, rozdily: ['castka'] };
+      const zmen = (sloupce) => sql`UPDATE accounting_invoices SET ${sql(sloupce)} WHERE id = ${f.id}`;
+      await zmen({ amount: 8500, total_amount: 8500 });
+      await nicNepribylo('jiná částka', () => prirad(x, f, videno), konflikt('zmeneno'));
+      await zmen({ amount: 850, total_amount: 850, supplier_ico: '25596641' });
+      await nicNepribylo('přestalo sedět IČO', () => prirad(x, f, videno), konflikt('zmeneno'));
+      // Domluvenou cenu není proč potvrzovat, ani když stránka ukázala jinou.
+      await zmen({ amount: 800, total_amount: 800, supplier_ico: ICO });
+      const o = await od.odmena((await prirad(x, f, videno)).id);
+      assert.deepEqual([o.k_vyplate, o.stav], ['800.00', 'schvalena']);
     });
 
     test('nepoužitelná faktura: cizí měna, stornovaná, vydaná, dobropis, zaplacená bez pohybu, u jiné odměny', async () => {
@@ -620,6 +669,19 @@ describe('odměny', { skip: PRESKOCIT }, () => {
       assert.equal((await od.odmena(id)).vyplaceno_dne, den(-8));
       await sql`UPDATE accounting_invoices SET bank_transaction_id = NULL WHERE id = ${f.id}`;
       assert.equal((await nactiZakazky(sql, { osloveniIds: [x.o] }))[0].odmena.zaplaceno, den(-8));
+    });
+
+    test('nezaplacená faktura se nezapíše, dokud u ní není úhrada, a sama se nemění', async () => {
+      for (const status of ['Nezaplacena', 'Po splatnosti']) {
+        const x = await od.zakazka(shop);
+        const f = await od.faktura({ status });
+        const pred = await od.fakturaPodleId(f.id);
+        await nicNepribylo(status, () => uz(x, { invoiceId: f.id }), konflikt('neuhrazena'));
+        assert.deepEqual(await od.fakturaPodleId(f.id), pred);
+        await sql`UPDATE accounting_invoices SET status = 'Zaplacena', paid_date = ${den(-2)} WHERE id = ${f.id}`;
+        const o = await od.odmena((await uz(x, { invoiceId: f.id })).id);
+        assert.deepEqual([o.druh, o.vyplaceno_dne], ['drive', den(-3)], 'den platby je u odměny');
+      }
     });
 
     test('jeden doklad na víc zakázek, dohromady nejvýš na celou částku', async () => {
@@ -844,6 +906,25 @@ describe('odměny', { skip: PRESKOCIT }, () => {
       assert.equal((await od.odmena(id)).stav, 'storno');
     });
 
+    test('po zrušené registraci zrušení řekne, že nový doklad už vystavit nejde', async () => {
+      const bezRegistrace = { bezRegistrace: true };
+      // Z pletařky ve stavu Nespolupracuje zbude po odvolání souhlasu záznam i se zakázkami, údaje k výplatě ne.
+      for (const [popis, stav, zbude] of [['profil smazaný', 'spolupracuje', false], ['zbyl záznam', 'nespolupracuje', true]]) {
+        const x = await od.zakazka(shop, { stav: 'hotova' });
+        const { id } = await od.schval(x);
+        const neni = await bezOdmeny(sql, { osloveniId: (await od.zakazka(shop, { pl: x.pl, stav: 'hotova' })).o, duvod: DUVOD, now: NOW });
+        await sql`UPDATE pletarky SET stav = ${stav} WHERE id = ${x.pl.id}`;
+        const { ok, zachovanZaznam } = await smazatPletarku(sql, x.pl.id);
+        assert.deepEqual([ok, zachovanZaznam], [true, zbude], popis);
+        await sql`DELETE FROM pletarky_vyplatni_udaje WHERE pletarka_id = ${x.pl.id}`;
+        assert.deepEqual(await zrus(id), { ok: true, id, bezeZmeny: false, email: null, ...bezRegistrace }, popis);
+        assert.deepEqual(await zrus(id), { ok: true, id, bezeZmeny: true, email: null, ...bezRegistrace }, `${popis}, druhé klepnutí`);
+        assert.deepEqual(await zrus(neni.id), { ok: true, id: neni.id, bezeZmeny: false, email: null, ...bezRegistrace }, `${popis}, bez odměny`);
+        const { zmeneno } = await od.stranka(x);
+        assert.ok((await schvalitOdmenu(sql, { osloveniId: x.o, castka: 800, druh: 'doklad', zmeneno, now: NOW })).chyba, `${popis}: nový doklad opravdu nejde`);
+      }
+    });
+
     test('dokud se doklad posílá, zrušit nejde; po deseti minutách bez výsledku ano', async () => {
       const { id } = await od.schval(await od.zakazka(shop));
       await sql`UPDATE pletarky_odmeny SET pokus_at = NOW() - INTERVAL '9 minutes', pokusu = 1 WHERE id = ${id}`;
@@ -885,6 +966,33 @@ describe('odměny', { skip: PRESKOCIT }, () => {
       assert.deepEqual((await vEshopu()).map((r) => [ceka.get(r.z.osloveni_id)?.[0], r.narok]).sort(), [...ceka.values()].sort());
       await zrus(id);
       assert.ok((await vEshopu()).some((r) => r.z.osloveni_id === vyrizena.o), 'zrušená odměna ji vrátí');
+    });
+
+    test('zrušená poptávka: kdo kus předal, v seznamu zůstane i bez smlouvy a bez zapsaných dnů; kdo pletl nebo jen nabízel, ne', async () => {
+      const shopTestu = await od.eshop();
+      const bezDnu = { potvrzeno_at: null, potvrzeni: null, predano_at: null, doruceno_at: null };
+      for (const [stav, narok] of [['hotova', 'cela'], ['odeslana_zakaznikovi', 'cela'], ['prize_odeslana', null]]) {
+        const x = await od.zakazka(shopTestu, { stav, osloveni: bezDnu });
+        const druha = await od.dalsi(x, { osloveni: { stav: 'nabidla', rozhodnuto_at: null } });
+        await zrusPoptavku(x);
+        const vSeznamu = (await keSchvaleni(sql)).filter((r) => r.z.poptavka_id === x.p.id);
+        assert.deepEqual(vSeznamu.map((r) => [r.z.osloveni_id, r.narok, r.schvalitOd]), narok ? [[x.o, narok, den(-2)]] : [], stav);
+        assert.deepEqual(await od.schval(druha), konflikt('narok'), `${stav}: vybraná nikdy nebyla`);
+        const schvaleno = await od.schval(x);
+        assert.deepEqual([schvaleno.ok, schvaleno.duvod], narok ? [true, undefined] : [undefined, 'narok'], stav);
+      }
+    });
+
+    test('převzetí, které zná jen objednávka, platí i po zrušení poptávky', async () => {
+      const x = await od.zakazka(shop, { osloveni: { predano_at: null, doruceno_at: null } });
+      const c = `odm-${od.r}`;
+      await sql`INSERT INTO shop_orders ${sql({
+        id: c, shop_id: shop.id, order_number: c, status: 'Doručena', payment_method: 'Bankovní převod', email: 'zakaznice@na-miru-test.cz', total_price: 4600, doruceno_at: kdy(-10),
+      })}`;
+      await sql`INSERT INTO nabidky ${sql({ id: c, cislo: c, poptavka_id: x.p.id, stav: 'schvalena', shop_order_id: c, na_miru: true, rozhodnuto_at: kdy(-45), zaplaceno_at: kdy(-44) })}`;
+      await zrusPoptavku(x);
+      const o = await od.odmena((await od.schval(x)).id);
+      assert.deepEqual([o.predano, o.splatnost], [den(-10), den(4)], 'na dokladu je den převzetí a lhůta od něj');
     });
 
     test('řádek: částka jen u celé odměny, splatnost i po lhůtě, co chybí', async () => {
@@ -962,7 +1070,7 @@ describe('odměny', { skip: PRESKOCIT }, () => {
       await od.faktura({ supplier_ico: ico, issue_date: den(-1), currency: 'EUR' });
       await od.faktura(nese(`${x.p.cislo}9`));
       await od.uctenka({ notes: null });
-      const pouzita = await od.faktura({ supplier_ico: ico, issue_date: den(-1) });
+      const pouzita = await od.faktura({ supplier_ico: ico, issue_date: den(-1), status: 'Zaplacena', paid_date: DNES });
       await uzVyplaceno(sql, { osloveniId: ostatni.o, invoiceId: pouzita.id, castka: 1, kVyplate: 1, vyplacenoDne: DNES, now: NOW });
       const { doklady } = await podkladySchvaleni(sql, x.o, { now: NOW });
       assert.deepEqual(doklady.map((d) => String(d.id)).sort(), [...patri, uctenka].map((d) => String(d.id)).sort());
@@ -1259,6 +1367,23 @@ describe('odměny', { skip: PRESKOCIT }, () => {
       const [zruseno, zaplaceno] = await soubeh(sql, zamekOdmeny(b.id), [(s) => zrus(b.id, {}, s), plati(b.id)]);
       assert.deepEqual([zruseno.ok, zaplaceno], [true, konflikt('stav')]);
       assert.equal((await od.odmena(b.id)).vyplaceno_dne, null);
+    });
+
+    test('oprava čísla faktury a zapsaná platba naráz: obojí projde a zaplacená odměna číslo nezmění', async () => {
+      for (const platbaNapred of [false, true]) {
+        const x = await od.zakazka(shop, { profil: { ico: ICO }, udaje: { narozeni: null } });
+        const f = await od.faktura({ supplier_number: '' });
+        const { id, cislo } = await priraditFakturu(sql, { osloveniId: x.o, invoiceId: f.id, now: NOW });
+        const prace = [
+          (s) => upravitFakturu(s, f.id, async (tx) => { await tx`UPDATE accounting_invoices SET number = ${`${cislo}-2`} WHERE id = ${f.id}`; return 'upraveno'; }),
+          (s) => zapsatPlatbu(s, { id, dne: DNES, duvod: DUVOD, now: NOW }),
+        ];
+        const vysledky = await soubeh(sql, (tx) => tx`SELECT 1 FROM accounting_invoices WHERE id = ${f.id} FOR UPDATE`, platbaNapred ? prace.reverse() : prace);
+        assert.deepEqual(platbaNapred ? vysledky.reverse() : vysledky, ['upraveno', { ok: true, id, bezeZmeny: false }]);
+        const o = await od.odmena(id);
+        assert.deepEqual([o.cislo, o.vyplaceno_dne], [platbaNapred ? cislo : `${cislo}-2`, DNES]);
+        assert.equal((await od.fakturaPodleId(f.id)).number, `${cislo}-2`);
+      }
     });
 
     test('banka páruje platbu a obsluha mezitím ruší: počká na doklad a uvidí, že je zaplacený', async () => {

@@ -10,10 +10,12 @@
 // nebo částka, nebo stejné IČO, datum a částka; když jedna strana IČO nemá, stejné
 // číslo a název a k tomu datum nebo částka. Číslo samo nestačí: u faktur z POHODY
 // je v `number` její interní číslo, ne číslo dodavatele, a dva dodavatelé můžou mít
-// stejné číslo (migrace 044). Shoda s jedinou fakturou se k ní připojí, nic nového
+// stejné číslo (migrace 044). U pletařky datum a částka nestačí, když má faktura jiné
+// číslo (jinaFakturaPletarkySql()). Shoda s jedinou fakturou se k ní připojí, nic nového
 // nevzniká. Když se nepřipojí a v systému je faktura se stejným číslem i dodavatelem,
 // se stejným číslem, datem a částkou, nebo u dokladu bez čísla se stejným dodavatelem,
-// datem a částkou, soubor skončí chybou: rozhodne člověk.
+// datem a částkou, soubor skončí chybou: rozhodne člověk. Chybou skončí i kopie Dokladu
+// o odměně pletařky, ten je v účtenkách.
 //
 // Starý doklad ze složky (stav vychozi) je v systému z POHODY, proto se jen připojuje.
 // Když se k němu faktura nenajde, nic se nezaloží a soubor dostane stav nesparovano;
@@ -30,10 +32,10 @@ import { saveAttachment, deleteAttachment, attachmentMissing } from './attachmen
 import { sendPushToAll } from './push.js';
 import { jenDatum, prazskeDatum } from './prazsky-cas.js';
 import { downloadFile, findReceivedInvoices, getFile, isConfigured, ROK_CHYBI } from './gdrive.js';
-import { shodaBezCisla, shodaBezIco, shodaCislaDataCastky, shodaCislaDodavatele } from './prijata-faktura.js';
+import { jinaFakturaPletarkySql, shodaBezCisla, shodaBezIco, shodaCislaDataCastky, shodaCislaDodavatele } from './prijata-faktura.js';
 import { cilPrijateFaktury } from './cil-prijate-faktury.js';
 import { doplnDodavateleTise } from './dodavatel-faktury.js';
-import { vazbaFaktury } from './doklad-odmeny.js';
+import { jeDokladOOdmene, vazbaFaktury } from './doklad-odmeny.js';
 
 /** Po tolika neúspěšných pokusech se soubor nechá být, dál jen ručně ze stránky. */
 export const MAX_POKUSU = 5;
@@ -92,7 +94,8 @@ async function najdiStejnou(sql, { ico, dodavatel, cisloDokladu, datum, celkem }
         AND (
           (${cisloDokladu} <> '' AND number = ${cisloDokladu}
             AND (issue_date = ${datum}::date OR total_amount = ${celkem}::numeric))
-          OR (issue_date = ${datum}::date AND total_amount = ${celkem}::numeric)
+          OR (issue_date = ${datum}::date AND total_amount = ${celkem}::numeric
+            AND NOT ${jinaFakturaPletarkySql(sql, cisloDokladu)})
         )
       )
       OR (
@@ -171,6 +174,9 @@ export async function importujSoubor(sql, log, fileId, { extract = extractInvoic
       return { vysledek: 'nesparovano', invoiceId: null };
     }
 
+    if (!stejna && await jeDokladOOdmene(sql, cisloDokladu)) {
+      throw new Error(`Doklad ${cisloDokladu} už v systému je: je to účtenka u odměny pletařky.`);
+    }
     const duplicita = () => new Error(`Faktura ${cisloFaktury} už v systému je: shoduje se dodavatel a číslo, nebo datum a částka. Zkontrolujte ji ručně.`);
     // Index tyhle dvojice nepozná: založil by se druhý řádek téhož dokladu.
     if (!stejna && (

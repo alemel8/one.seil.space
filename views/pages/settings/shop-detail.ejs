@@ -625,7 +625,7 @@
               styl: 'grid-column:1 / -1',
               hint: 'Dostane nové poptávky systému jako Vyřizuje a push o nich, vidí všechny poptávky systému. Když ho vyměníte, jeho poptávky systému i ty, které nikdo nevyřizuje, převezme nový. Nabízí se, kdo má v Přístupech Přijaté poptávky.' } }) %>
             <%- include('../../includes/pole', { pole: { label: 'Výrobní kroky', name: 'vyrobni_kroky', typ: 'toggle', value: np.vyrobni_kroky,
-              popisek: 'Stavy výroby u poptávek', hint: 'Přidá stavy Příze odeslaná, Poslat zákazníkovi a Odeslaná zákazníkovi (zakázky Dílny). Vypnutí vypne i registraci, slevu a poptávky pletařek.' } }) %>
+              popisek: 'Stavy výroby u poptávek', hint: 'Přidá stavy Příze odeslaná, Poslat zákazníkovi a Odeslaná zákazníkovi (zakázky Dílny). Vypnutí vypne i registraci, slevu a poptávky pletařek a schová odměny, které čekají na schválení.' } }) %>
             <%# Rozesílání pletařkám jen u e-shopu s výrobními kroky; bez nich se ukládá vypnuté. %>
             <% if (np.vyrobni_kroky) { %>
             <%- include('../../includes/pole', { pole: { label: 'Rozesílání pletařkám', name: 'pletarky_automaticky', typ: 'toggle', value: np.pletarky_automaticky,

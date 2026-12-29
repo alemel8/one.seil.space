@@ -33,7 +33,7 @@ import { drzet, soubeh } from './pomocnici/soubeh.js';
 import {
   DUVODY_VRACENI, DUVODY_VYMENY, PREKAZKY_VYBERU, lzeVratitZakazku, moznostiVyberu, prizeJeZpatky, vratitVyber, vratitZakazku, vymenitPletarku,
 } from '../src/pletarky-vraceni.js';
-import { cekaSeNaPrizi, nactiZakazky, zpracujZakazky } from '../src/pletarky-postup.js';
+import { cekaSeNaPrizi, nactiZakazky, narokNaOdmenu, zpracujZakazky } from '../src/pletarky-postup.js';
 import { prodlouzitNabidku, ulozSouhlas } from '../src/pletarky-smlouva.js';
 import { poZruseniPoptavky, vybratPletarku, zakazkaDetailProApi, zrusitOsloveni } from '../src/pletarky-zakazky.js';
 import { znackaProPletarky } from '../src/pletarky-rozeslani.js';
@@ -64,7 +64,7 @@ const ICO = '27082440';
 /** Řádek nactiZakazky(), jen co o výběru rozhoduje: vybraná u poptávky, na které ještě nic nestojí. */
 const zakazka = (data = {}) => ({
   stav_poptavky: 'nova', stav: 'vybrana', pletarka_id: 'p1', cena_prace: 1500, termin: den(40), potvrzeni: null, potvrzeno_at: null, zmeny: [],
-  prize_prijata_dne: null, zasilka_cislo: '', predano_at: null, pletarka_stav: 'spolupracuje', profil_smazan_at: null,
+  prize_prijata_dne: null, upleteno_at: null, zasilka_cislo: '', predano_at: null, pletarka_stav: 'spolupracuje', profil_smazan_at: null,
   nabidka_id: null, na_miru: null, doruceni: null, prijemce_pletarka_id: null, nabidka_odeslana: false,
   order_id: null, tracking_number: null, packet_status: null, podani_kod: null, podani_at: null, ma_stitek: false, stitek_poptavky: false,
   ...data,
@@ -85,7 +85,9 @@ describe('co jde s výběrem', () => {
     for (const [popis, data] of Object.entries({
       objednávka: { order_id: 'o1' }, 'schválená nabídka': { nabidka_id: 'n1' }, 'odeslaná příze': { stav_poptavky: 'prize_odeslana' },
       'hotový kus': { stav_poptavky: 'poslat_zakaznikovi' }, štítek: { stitek_poptavky: true }, 'závazné potvrzení': POTVRZENA,
+      'zákazník kus převzal': { doruceno_at: kdy(-1) }, odměna: { odmena: { id: 1 } },
     })) assert.deepEqual([co(data), moznosti(data).prekazka], ['vymenit', null], popis);
+    assert.equal(co({ predano_at: kdy(-1) }), 'odeslana', 'předaný kus nejde vrátit ani vyměnit');
   });
 
   test('výměna má důvod ze seznamu; vzít nabídku zpět jde jen do závazného potvrzení', () => {
@@ -134,6 +136,8 @@ describe('co jde s výběrem', () => {
     assert.deepEqual(varovani({ ...OBJEDNANA, prize_prijata_dne: den(-1) }), [prize]);
     assert.deepEqual(varovani({ ...OBJEDNANA, doruceni: 'prijemce', prijemce_pletarka_id: 'p1' }), [naJmeno]);
     assert.deepEqual(varovani({ ...OBJEDNANA, doruceni: 'prijemce', prijemce_pletarka_id: 'p1', tracking_number: CISLO_ZASILKY }), [prize, naJmeno]);
+    const kus = 'Kus už má upletený. V e-mailu ji požádáme, ať ho i se zbytkem příze pošle nám.';
+    assert.deepEqual(varovani({ ...OBJEDNANA, stav_poptavky: 'prize_odeslana', upleteno_at: kdy(-1) }), [kus]);
   });
 
   test('se závazným potvrzením řekne, co e-mail slíbí o odměně, a u té, která se neozývá, od kdy jde odstoupit podle platného termínu', () => {
@@ -148,6 +152,13 @@ describe('co jde s výběrem', () => {
     assert.deepEqual(duvodu(smlouva(den(-15))), vzdy, 'od dneška smíme a odměnu e-mail neslíbí');
     assert.deepEqual(duvodu({ ...smlouva(den(-15)), zmeny: [{ cena: 1500, termin: den(-10) }] }), cekame(5), 'rozhoduje domluvený termín');
     assert.deepEqual(duvodu({ potvrzeno_at: null, potvrzeni: null }), {}, 'bez potvrzení smlouva není');
+
+    const celou = 'Kus už má upletený, v e-mailu jí slíbíme celou odměnu.';
+    const upleteno = { upleteno_at: kdy(-1) };
+    assert.deepEqual(duvodu(upleteno), {
+      vratila: domluva, dohoda: domluva, chyba: celou, neozyva: `Podle podmínek můžete odstoupit až od ${ceskeDatum(den(55))}. ${celou}`,
+    });
+    assert.deepEqual(duvodu({ ...upleteno, ...smlouva(den(-15)) }), { vratila: domluva, dohoda: domluva, chyba: celou }, 'po odstoupení e-mail nic neslíbí');
   });
 
   test('zrušenou zakázku jde vrátit téže pletařce, dokud ji nemá jiná', () => {
@@ -158,6 +169,9 @@ describe('co jde s výběrem', () => {
     for (const stav of ['hotova', 'zrusena']) assert.equal(lze({ stav_poptavky: stav }), false, stav);
     for (const stav of ['odeslano', 'chyba', 'nabidla', 'odmitla', 'vybrana', 'nevybrana']) assert.equal(lze({ stav }), false, stav);
     assert.equal(lze({ cena_prace: null, termin: null }), false, 'nic nenabídla');
+    for (const [popis, data] of Object.entries({ předala: { predano_at: kdy(-1) }, 'zákazník převzal': { doruceno_at: kdy(-1) }, odměna: { odmena: { id: 1 } } })) {
+      assert.deepEqual([lze(data), lze({ ...data, ...POTVRZENA })], [false, true], `${popis}: jen se smlouvou`);
+    }
     // Smlouvu dokončí i ta, která už nespolupracuje. Nabídku od ní nepřijmeme.
     assert.equal(lze({ pletarka_stav: 'nespolupracuje' }), false);
     assert.equal(lze({ pletarka_stav: 'nespolupracuje', ...POTVRZENA }), true);
@@ -286,6 +300,10 @@ describe('výběr, vrácení a výměna nad databází', { skip: PRESKOCIT }, ()
   const zprava = (o, druh, data = {}) => sql`
     INSERT INTO pletarky_zpravy ${sql({ osloveni_id: o, druh, klic: 'x', pokusu: 1, pokus_at: kdy(-1), data: sql.json({ cena: 1500 }), ...data })}`;
   const zpravy = async (o) => (await sql`SELECT druh FROM pletarky_zpravy WHERE osloveni_id = ${o} ORDER BY id`).map((x) => x.druh);
+  /** Odměna, která u zakázky platí. */
+  const odmena = (z) => sql`
+    INSERT INTO pletarky_odmeny (shop_id, contact_id, pletarka_id, osloveni_id, poptavka_id, stav, druh, castka, k_vyplate)
+    SELECT shop_id, contact_id, id, ${z.o}, ${z.p.id}, 'schvalena', 'drive', 1500, 1500 FROM pletarky WHERE id = ${z.pl.id}`;
   const stitek = async (p, pl, sloupce = {}) => (await sql`
     INSERT INTO pletarky_stitky ${sql({
       pletarka_id: pl.id, shop_id: p.s.id, poptavka_id: p.id, klic: crypto.randomUUID(), odesilatel: 'pletarky-test.cz', stav: 'vytvorena',
@@ -374,6 +392,7 @@ describe('výběr, vrácení a výměna nad databází', { skip: PRESKOCIT }, ()
       DELETE FROM notification_log
        WHERE event_type = 'pletarky_zakazka'
          AND split_part(event_key, ':', 2) = ANY(${zakazky.flatMap((x) => [String(x.id), x.poptavka_id])})`;
+    await sql`DELETE FROM pletarky_odmeny WHERE shop_id = ANY(${shopIds})`;
     await sql`DELETE FROM pletarky_stitky WHERE shop_id = ANY(${shopIds})`;
     await sql`DELETE FROM poptavky WHERE shop_id = ANY(${shopIds})`;
     await sql`DELETE FROM shop_orders WHERE shop_id = ANY(${shopIds})`;
@@ -644,7 +663,14 @@ describe('výběr, vrácení a výměna nad databází', { skip: PRESKOCIT }, ()
     await brani('stitek');
     await sql`UPDATE pletarky_stitky SET stav = 'zrusena' WHERE id = ${s}`;
     await brani('potvrzeno');
-    await sql`UPDATE poptavky_pletarky SET potvrzeno_at = NULL, potvrzeni = NULL WHERE id = ${z.o}`;
+    await sql`UPDATE poptavky_pletarky SET potvrzeno_at = NULL, potvrzeni = NULL, predano_at = NOW() WHERE id = ${z.o}`;
+    await brani('predano');
+    await sql`UPDATE poptavky_pletarky SET predano_at = NULL, doruceno_at = NOW() WHERE id = ${z.o}`;
+    await brani('predano');
+    await sql`UPDATE poptavky_pletarky SET doruceno_at = NULL WHERE id = ${z.o}`;
+    await odmena(z);
+    await brani('predano');
+    await sql`UPDATE pletarky_odmeny SET stav = 'storno' WHERE osloveni_id = ${z.o}`;
     assert.deepEqual([(await vrat(z, 'omyl')).ok, await stavy(z.o)], [true, ['nabidla']], 'nic už nebrání');
   });
 
@@ -796,6 +822,13 @@ describe('výběr, vrácení a výměna nad databází', { skip: PRESKOCIT }, ()
     const sCislem = await potvrzena({ poptavka: { stav: 'poslat_zakaznikovi' } });
     await zprava(sCislem.o, 'kod', { odeslano_at: kdy(-1) });
     ma((await obsah(sCislem, 'chyba')).t, ['Odměnu vám zaplatíme celou.', PRIZE], [CAST]);
+    // Má upleteno a číslo ještě ne: taky celou, a hotový kus patří nám.
+    const upletla = await potvrzena({ poptavka: { stav: 'prize_odeslana' }, upleteno_at: kdy(-1) });
+    ma((await obsah(upletla, 'chyba')).t, ['Odměnu vám zaplatíme celou.', 'Kus a zbytek příze nám prosím pošlete na naše náklady.'], [CAST, PRIZE]);
+    const [konec] = await nactiZakazky(sql, { osloveniIds: [upletla.o] });
+    assert.deepEqual([narokNaOdmenu(konec), cekaSeNaPrizi(konec)], ['cela', true], 'odměna i karta počítají s tím, co jí slíbil e-mail');
+    const vUctu = await zakazkaDetailProApi(sql, await pletarkaProEshop(sql, shop.b.id, upletla.pl.contact_id), shop.b.id, upletla.o);
+    assert.deepEqual([vUctu.duvodZruseni, vUctu.odmena, vUctu.vratitPrizi], ['vymena', 'cela', true], 'a účet na webu taky');
   });
 
   test('výměna: ostatním jen se zaškrtnutím, stav poptávky se vrací jen z výroby', async () => {
@@ -981,6 +1014,11 @@ describe('výběr, vrácení a výměna nad databází', { skip: PRESKOCIT }, ()
     await brani(await pripad(ZAPLACENA), konflikt('stav'));
     await brani(await zrusena({ stav: 'nabidla' }), konflikt('stav'));
     await brani(await zrusena({ ...BEZ_ODPOVEDI, stav: 'zrusena' }), konflikt('stav'));
+    await brani(await zrusena({ predano_at: kdy(-3) }), konflikt('predano'));
+    await brani(await zrusena({ doruceno_at: kdy(-2) }), konflikt('predano'));
+    const vyplacena = await zrusena();
+    await odmena(vyplacena);
+    await brani(vyplacena, konflikt('predano'));
     const skoncila = await zrusena();
     await sql`UPDATE pletarky SET stav = 'nespolupracuje' WHERE id = ${skoncila.pl.id}`;
     await brani(skoncila, konflikt('pletarka'));
@@ -991,7 +1029,7 @@ describe('výběr, vrácení a výměna nad databází', { skip: PRESKOCIT }, ()
     assert.deepEqual(await vratitZakazku(sql, { poptavkaId: skoncila.p.id, osloveniId: odesila.o }), { chyba: 'nenalezeno' });
     assert.deepEqual(await vratitZakazku(sql, { osloveniId: 'x' }), { chyba: 'nenalezeno' });
 
-    const seSmlouvou = await potvrzena({ stav: 'zrusena', duvod_zruseni: 'chyba' });
+    const seSmlouvou = await potvrzena({ stav: 'zrusena', duvod_zruseni: 'chyba', predano_at: kdy(-3) });
     await sql`UPDATE pletarky SET stav = 'nespolupracuje' WHERE id = ${seSmlouvou.pl.id}`;
     assert.equal((await navrat(seSmlouvou)).vybrana, true);
     assert.equal((await radek(seSmlouvou.o)).duvod_zruseni, '');

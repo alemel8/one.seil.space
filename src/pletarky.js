@@ -820,7 +820,8 @@ export async function nastavStav(sql, id, stav, { uzivatelId = null, log = null 
  * a formulář ji posílá s každým uložením.
  *
  * Plátce DPH je jen pletařka s IČO: bez něj se uloží FALSE, i když IČO smazala
- * ona sama v účtu.
+ * ona sama v účtu. S IČO se naopak hned smaže datum narození z údajů k výplatě
+ * (src/pletarky-odmeny.js), na jejích dokladech už nebude.
  *
  * Vrací { ok: true, zmeneno: [sloupce] }, { chyby: { sloupec: kód } } (vadná
  * pole, nic se neuložilo), { chyba: 'profil-smazan' } (záznam po odvolání),
@@ -851,6 +852,9 @@ export async function ulozPletarku(sql, id, zmeny, {
         UPDATE pletarky SET ${tx(sloupce)}, modified_by = ${uzivatelId}, modified_at = NOW()
          WHERE id = ${p.id}
       `;
+    }
+    if (sloupce.ico) {
+      await tx`UPDATE pletarky_vyplatni_udaje SET narozeni = NULL, zmeneno_at = clock_timestamp() WHERE pletarka_id = ${p.id} AND narozeni IS NOT NULL`;
     }
     return { ok: true, zmeneno, pletarkaId: p.id, zruseno: zruseno ?? [] };
   });

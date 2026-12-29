@@ -98,7 +98,7 @@
         <div style="background:var(--danger-bg);color:var(--danger);border:1px dashed var(--danger);border-radius:var(--radius-md);padding:16px;font-size:13px;">
           <strong>Doklad chybí.</strong>
           Záznam odkazuje na soubor <code><%= receipt.attachment_path %></code>, který na serveru není.
-          <% if (!nasDoklad) { %>Nahrajte jej prosím znovu.<% } %>
+          <%= nasDoklad ? 'PDF jde vytvořit znovu v Účetnictví → Odměny pletařkám.' : 'Nahrajte jej prosím znovu.' %>
         </div>
       <% } else { %>
         <p style="color:var(--text-muted);font-size:13px;margin:0 0 12px;">K této účtence zatím není uložený žádný doklad.</p>

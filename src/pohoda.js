@@ -362,11 +362,12 @@ function receiptToXml(r, idx = 1, opts = {}) {
 // Účtenka placená kartou nebo převodem → agenda Ostatní závazky
 //
 // Z pokladny takový doklad účetní stejně vyhazuje: peníze odešly z účtu.
-// Jako závazek se v POHODĚ spáruje s řádkem bankovního výpisu.
+// Jako závazek se v POHODĚ spáruje s řádkem bankovního výpisu, proto Doklad
+// o odměně pletařky nese symbol, pod kterým se platí (r.vs_odmeny).
 function receiptToCommitmentXml(r, idx = 1, opts = {}) {
   const { base, vat, total, deductible, rate } = receiptAmounts(r);
   const date = fmtDate(r.receipt_date);
-  const vs   = symVar(r.number);
+  const vs   = symVar(r.vs_odmeny || r.number);
   const text = receiptText(r);
   const predkontace = predkontaceOf(r, deductible, opts, 'predkontaceReceived');
   const payment = r.payment_method === 'Karta' ? 'creditcard' : 'draft';

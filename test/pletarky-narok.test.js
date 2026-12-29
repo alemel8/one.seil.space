@@ -4,7 +4,8 @@
 //    z vyporadani(), i u zakázek rozjetých bez závazného potvrzení;
 //  - schvalitOd(): od převzetí, bez něj od 16. dne po předání, po zrušení hned.
 //    Splatnost, která v ten den platí, už pozdější převzetí nezkrátí;
-//  - po výměně neřídí odměnu té původní balík s kusem nové pletařky;
+//  - po výměně neřídí odměnu té původní balík s kusem nové pletařky, po zrušené
+//    poptávce balík s jejím kusem ano;
 //  - fakturaDo(): 15 dnů od předání, po zrušení souhlasu nejdřív od něj;
 //  - nactiZakazky(): druh dokladu, co k němu chybí a platná odměna. Z údajů
 //    k výplatě do zakázky neprojde nic.
@@ -35,7 +36,7 @@ const zakazka = (data = {}) => ({
   stav_poptavky: 'objednana', stav: 'vybrana', stav_pred: null, pletarka_id: 'p1', podminky_odkaz: 'https://www.pletarky-test.cz/podminky',
   cena_prace: 800, termin: den(40), plati_do: null, odpoved_at: kdy(-5), rozhodnuto_at: kdy(-4), potvrdit_samo: true, potvrzeni: null, potvrzeno_at: null,
   zmeny: [], prize_prijata_dne: null, upleteno_at: null, doplnit_text: '', zasilka_cislo: '', predano_at: null, doruceno_at: null, duvod_zruseni: '',
-  ico: '', platce_dph: false, vyuctovani_zruseno_at: null, doklad: 'doklad', na_miru: true, doruceni: 'zakaznik', prijemce_pletarka_id: null,
+  ico: '', platce_dph: false, vyuctovani_zruseno_at: null, doklad: 'doklad', order_id: 'o1', na_miru: true, doruceni: 'zakaznik', prijemce_pletarka_id: null,
   zaplaceno_at: kdy(-1), tracking_number: '', packet_status: '', prevzato_at: null, ma_stitek: false, zpravy: [],
   podminky: { verze: '2027-01-05', potvrzeno: kdy(-20), prohlaseni: true, prohlaseniDo: '2028-02-18' }, ...data,
 });
@@ -95,12 +96,22 @@ describe('nárok na odměnu', () => {
   });
 
   const KOD = [{ druh: 'kod', klic: CISLO_ZASILKY, odeslano_at: kdy(-2) }];
-  /** [jak zakázka skončila, čím se řádek liší, odměna z vyporadani()] */
+  /** [jak zakázka skončila, čím se řádek liší, odměna z vyporadani(), odměna bez závazného potvrzení: jen za předaný kus] */
   const KONCE = [
     ['zrušená poptávka', {}, 'cast'],
     ['zrušená, příze u ní', { stav_pred: 'prize_odeslana' }, 'cast'],
     ['zrušená, číslo zásilky už měla', { zpravy: KOD }, 'cela'],
-    ['zrušená, kus už jel k zákazníkovi', { stav_pred: 'odeslana_zakaznikovi' }, 'cela'],
+    ['zrušená, kus už jel k zákazníkovi', { stav_pred: 'odeslana_zakaznikovi' }, 'cela', 'cela'],
+    ['zrušená hotová', { stav_pred: 'hotova' }, 'cela', 'cela'],
+    ['zrušená, zákazník kus převzal', { doruceno_at: kdy(-3) }, 'cela', 'cela'],
+    ['zrušená, kus upletený, ale neposlaný', { stav_pred: 'prize_odeslana', upleteno_at: kdy(-2) }, 'cela'],
+    ['výměna, kus upletený, naše chyba', { stav_poptavky: 'objednana', duvod_zruseni: 'chyba', upleteno_at: kdy(-2) }, 'cela'],
+    ['výměna, kus upletený, zakázku vrátila', { stav_poptavky: 'objednana', duvod_zruseni: 'vratila', upleteno_at: kdy(-2) }, 'dohoda'],
+    ['výměna, kus upletený, po dohodě', { stav_poptavky: 'objednana', duvod_zruseni: 'dohoda', upleteno_at: kdy(-2) }, 'dohoda'],
+    ['výměna, kus upletený, neozývá se, ale termín ještě neuběhl', { stav_poptavky: 'objednana', duvod_zruseni: 'neozyva', upleteno_at: kdy(-2) }, 'cela'],
+    ['výměna, kus upletený, odstoupení pro prodlení', {
+      stav_poptavky: 'objednana', duvod_zruseni: 'neozyva', upleteno_at: kdy(-2), potvrzeni: { ...SMLOUVA.potvrzeni, termin: den(-16) },
+    }, null],
     ['výměna, zakázku vrátila', { stav_poptavky: 'objednana', duvod_zruseni: 'vratila' }, 'dohoda'],
     ['výměna po dohodě', { stav_poptavky: 'objednana', duvod_zruseni: 'dohoda' }, 'dohoda'],
     ['výměna, naše chyba', { stav_poptavky: 'objednana', duvod_zruseni: 'chyba' }, 'cast'],
@@ -113,13 +124,13 @@ describe('nárok na odměnu', () => {
   ];
   const skoncena = (data) => zakazka({ ...SMLOUVA, stav: 'zrusena', stav_poptavky: 'zrusena', stav_pred: 'objednana', rozhodnuto_at: kdy(-1), ...data });
 
-  for (const [popis, data, narok] of KONCE) {
-    test(`${popis}: ${narok ?? 'nic'}, schválit hned; bez smlouvy nic, s předaným kusem celá`, () => {
+  for (const [popis, data, narok, bezSmlouvy = null] of KONCE) {
+    test(`${popis}: ${narok ?? 'nic'}, bez smlouvy ${bezSmlouvy ?? 'nic'}, schválit hned; s předaným kusem celá`, () => {
       const z = skoncena(data);
       assert.equal(narokNaOdmenu(z), narok);
       assert.equal(schvalitOd(z), den(-1));
       const bez = { potvrzeni: data.potvrzeni ?? null, potvrzeno_at: null };
-      assert.equal(narokNaOdmenu({ ...z, ...bez }), null, 'bez závazného potvrzení');
+      assert.equal(narokNaOdmenu({ ...z, ...bez }), bezSmlouvy, 'bez závazného potvrzení');
       assert.equal(narokNaOdmenu({ ...z, ...bez, predano_at: kdy(-3) }), 'cela', 'kus předala');
       assert.equal(narokNaOdmenu({ ...z, predano_at: kdy(-3) }), 'cela', 'kus předala, se smlouvou');
     });
@@ -158,6 +169,11 @@ describe('po výměně', () => {
     // Zrušená poptávka výměna není: v balíku jel její kus.
     const zrusena = zakazka({ ...SMLOUVA, ...kusNove, predano_at: kdy(-4), stav: 'zrusena', stav_poptavky: 'zrusena', stav_pred: 'odeslana_zakaznikovi' });
     assert.deepEqual(kdyPrevzal(zrusena), kdy(-1));
+    // Bez zapsaného předání rozhoduje, kde poptávka byla před zrušením, ne kde je teď.
+    const bezPredani = { ...zrusena, predano_at: null };
+    assert.deepEqual(kdyPrevzal(bezPredani), kdy(-1));
+    assert.equal(splatnostOdmeny(bezPredani), den(13));
+    assert.equal(kdyPrevzal({ ...bezPredani, stav_pred: 'prize_odeslana' }), null, 'její kus ještě nejel');
     // Zapsané převzetí platí vždycky.
     assert.deepEqual(kdyPrevzal({ ...puvodni, doruceno_at: kdy(-2) }), kdy(-2));
   });

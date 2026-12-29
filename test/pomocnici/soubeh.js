@@ -74,8 +74,9 @@ export const uvnitr = (tx) => new Proxy(tx, { get: (cil, klic) => (klic === 'beg
 
 /**
  * Zapíše `zapis(tx)`, ale transakci ještě nepotvrdí, a pošle požadavky na server.
- * Potvrdí ji, až když všechny čekají na její zámek (i jeden za druhým). Vrací
- * odpovědi v pořadí `pozadavky` (funkce, které vracejí Promise).
+ * Potvrdí ji, až když všechny čekají na její zámek (i jeden za druhým). Kdo čeká
+ * na celou tabulku, se nepočítá, to je jiný test vedle. Vrací odpovědi v pořadí
+ * `pozadavky` (funkce, které vracejí Promise).
  */
 export async function behem(sql, zapis, pozadavky) {
   const drzitel = await drzet((tx) => zapis(uvnitr(tx)));
@@ -91,7 +92,7 @@ export async function behem(sql, zapis, pozadavky) {
           WITH RECURSIVE fronta AS (
             SELECT pid FROM pg_stat_activity WHERE ${pid}::int = ANY(pg_blocking_pids(pid))
             UNION SELECT a.pid FROM pg_stat_activity a JOIN fronta f ON f.pid = ANY(pg_blocking_pids(a.pid)))
-          SELECT COUNT(*)::int AS ceka FROM fronta`;
+          SELECT COUNT(*)::int AS ceka FROM fronta JOIN pg_stat_activity USING (pid) WHERE wait_event IS DISTINCT FROM 'relation'`;
       }
       assert.equal(ceka, odpovedi.length, `požadavek ${odpovedi.length} čeká na zámek`);
     }

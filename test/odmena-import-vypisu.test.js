@@ -117,10 +117,12 @@ describe('import výpisů a odměny', { skip: PRESKOCIT }, () => {
 
   test('ostatní faktury se párují jako dřív, i s jinou částkou a po odpojení od odměny', async () => {
     const [obycejna, jinaCastka, starsi] = [
-      await od.faktura({ number: `OB-${od.r}1` }), await od.faktura({ number: `OB-${od.r}2` }), await od.faktura({ number: `OB-${od.r}3` }),
+      await od.faktura({ number: `OB-${od.r}1` }), await od.faktura({ number: `OB-${od.r}2` }), await od.faktura({ number: `OB-${od.r}3`, status: 'Zaplacena', paid_date: den(-3) }),
     ];
     const x = await od.zakazka(shop);
     ok(await uzVyplaceno(sql, { osloveniId: x.o, invoiceId: starsi.id, castka: 800, kVyplate: 800, vyplacenoDne: den(-3), now: NOW }));
+    // Stav takové faktury mění dál obsluha.
+    await sql`UPDATE accounting_invoices SET status = 'Nezaplacena', paid_date = NULL WHERE id = ${starsi.id}`;
     const odpojena = await vlastniFaktura();
     ok(await zrus(odpojena.odmena));
 

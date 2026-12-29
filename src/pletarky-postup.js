@@ -293,10 +293,11 @@ export const jeNaCeste = (z) => z.predano_at !== null || z.stav_poptavky === 'od
 
 /**
  * Kdy zákazník kus převzal: zapsané u zakázky, jinak podle objednávky, když jel
- * v jejím balíku. Jinak null. Po výměně jede v balíku kus nové pletařky, té
- * původní nic neříká.
+ * v jejím balíku. Jinak null. U zrušené poptávky rozhoduje, jestli jel před
+ * zrušením. Po výměně jede v balíku kus nové pletařky, té původní nic neříká.
  */
-export const kdyPrevzal = (z) => z.doruceno_at ?? (jeNaCeste(z) && balikNeseKus(z) && !z.duvod_zruseni ? z.prevzato_at : null);
+export const kdyPrevzal = (z) => z.doruceno_at
+  ?? (jeNaCeste(z.stav === 'zrusena' ? { ...z, stav_poptavky: z.stav_pred } : z) && balikNeseKus(z) && !z.duvod_zruseni ? z.prevzato_at : null);
 
 /** Jde balík objednávky přímo k ní, takže je v něm příze? Po výměně pletařky ne, je na jméno té původní. */
 const balikNesePrizi = (z) => z.doruceni === 'prijemce' && z.prijemce_pletarka_id === z.pletarka_id;
@@ -373,7 +374,8 @@ export function splatnostOdmeny(z) {
  * Jak zakázka skončila pletařce, která ji už nemá (zrušená poptávka, výměna):
  * vstup vyporadani() a k němu `potvrzeno`. Stejně z toho odpoví e-mail i účet.
  * Bere řádek nactiZakazky(). Poptávka se po rozhodnutí hýbe dál, proto
- * rozhoduje její stav před ním.
+ * rozhoduje její stav před ním. Kus předala i ta, u které den předání nikdo
+ * nezapsal, ale zákazník ho má nebo poptávka byla Odeslaná či Hotová.
  */
 export function konecZakazky(z) {
   const stav = z.stav === 'vybrana' ? z.stav_poptavky : z.stav_pred;
@@ -383,7 +385,8 @@ export function konecZakazky(z) {
     duvod: z.duvod_zruseni,
     poLhute: smime !== null && z.rozhodnuto_at !== null && prazskeDatum(z.rozhodnuto_at) >= smime,
     kod: z.zpravy.some((m) => m.druh === 'kod' && m.odeslano_at),
-    predano: z.predano_at !== null || stav === 'odeslana_zakaznikovi',
+    predano: z.predano_at !== null || z.doruceno_at !== null || ['odeslana_zakaznikovi', 'hotova'].includes(stav),
+    upleteno: z.upleteno_at !== null,
     prize: z.ma_stitek || prizeOdesla(z, stav),
   };
 }
@@ -1171,10 +1174,13 @@ export async function potvrditRucne(sql, osloveniId, {
  *
  * Vybraná od chvíle, kdy kus předala nebo ho zákazník má, u Hotové poptávky
  * vždycky. Po zrušení a výměně ta, která měla závazné potvrzení nebo kus
- * předala, podle vyporadani().
+ * předala (konecZakazky()), podle vyporadani().
  */
 export function narokNaOdmenu(z) {
-  if (z.stav === 'zrusena') return z.potvrzeno_at || z.predano_at ? vyporadani(konecZakazky(z)).odmena : null;
+  if (z.stav === 'zrusena') {
+    const konec = konecZakazky(z);
+    return konec.potvrzeno || konec.predano ? vyporadani(konec).odmena : null;
+  }
   return ['na-ceste', 'doruceno', 'hotovo'].includes(krokProPletarku(z)) ? 'cela' : null;
 }
 

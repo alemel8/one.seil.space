@@ -142,12 +142,14 @@ test('databáze: skutečné tabulky jsou stejné, jaké migrace zakládá', volb
     assert.deepEqual(skutecne.odmeny.indexy, [
       ['pletarky_odmeny_cislo_idx', "CREATE UNIQUE INDEX pletarky_odmeny_cislo_idx ON pletarky_odmeny USING btree (cislo) WHERE (druh = ANY (ARRAY['doklad'::text, 'vyuctovani'::text]))"],
       ['pletarky_odmeny_contact_idx', 'CREATE INDEX pletarky_odmeny_contact_idx ON pletarky_odmeny USING btree (contact_id, shop_id)'],
+      ['pletarky_odmeny_faktura_idx', 'CREATE INDEX pletarky_odmeny_faktura_idx ON pletarky_odmeny USING btree (invoice_id) WHERE (invoice_id IS NOT NULL)'],
       ['pletarky_odmeny_invoice_idx', "CREATE UNIQUE INDEX pletarky_odmeny_invoice_idx ON pletarky_odmeny USING btree (invoice_id) WHERE ((invoice_id IS NOT NULL) AND (stav <> 'storno'::text) AND (druh <> 'drive'::text))"],
       ['pletarky_odmeny_osloveni_idx', "CREATE UNIQUE INDEX pletarky_odmeny_osloveni_idx ON pletarky_odmeny USING btree (osloveni_id) WHERE (stav <> 'storno'::text)"],
       ['pletarky_odmeny_pkey', 'CREATE UNIQUE INDEX pletarky_odmeny_pkey ON pletarky_odmeny USING btree (id)'],
       ['pletarky_odmeny_poptavka_idx', 'CREATE INDEX pletarky_odmeny_poptavka_idx ON pletarky_odmeny USING btree (poptavka_id)'],
       ['pletarky_odmeny_public_id_key', 'CREATE UNIQUE INDEX pletarky_odmeny_public_id_key ON pletarky_odmeny USING btree (public_id)'],
       ['pletarky_odmeny_receipt_idx', "CREATE UNIQUE INDEX pletarky_odmeny_receipt_idx ON pletarky_odmeny USING btree (receipt_id) WHERE ((receipt_id IS NOT NULL) AND (stav <> 'storno'::text) AND (druh <> 'drive'::text))"],
+      ['pletarky_odmeny_uctenka_idx', 'CREATE INDEX pletarky_odmeny_uctenka_idx ON pletarky_odmeny USING btree (receipt_id) WHERE (receipt_id IS NOT NULL)'],
     ]);
     assert.deepEqual(skutecne.udaje.omezeni.map((o) => o.conname),
       ['pletarky_vyplatni_udaje_pkey', 'pletarky_vyplatni_udaje_pletarka_id_fkey', 'pletarky_vyplatni_udaje_rada_key']);

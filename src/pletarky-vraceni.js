@@ -87,6 +87,7 @@ export const PREKAZKY_VYBERU = Object.freeze({
   stav: 'Zakázka u téhle pletařky není zrušená, nebo na ni nic nenabídla.',
   pletarka: 'Pletařka už nespolupracuje, zakázku jí vrátit nejde.',
   prize: 'Od téhle pletařky se žádná příze nečeká.',
+  predano: 'Za tuhle poptávku už kus předala. Na další kus založte novou poptávku.',
 });
 
 /** Kód překážky, která neříká „nejde ani vyměnit“. */
@@ -94,7 +95,13 @@ const jePred = (kod) => kod === 'uzavrena' || kod === 'bez-vyberu';
 
 // ── Co jde ─────────────────────────────────────────────────────
 
-/** Co brání vrátit výběr: kód první překážky, nebo null. Štítek i pro jinou pletařku: příze k zakázce už jde. */
+/** Předala kus, zákazník ho převzal, nebo má odměnu? S novou nabídkou by o předání i cenu přišla. */
+const odvedla = (z) => Boolean(z.predano_at || z.doruceno_at || z.odmena);
+
+/**
+ * Co brání vrátit výběr: kód první překážky, nebo null. Štítek i pro jinou pletařku: příze k zakázce už jde.
+ * 'predano' až nakonec, ostatní řeknou víc.
+ */
 function prekazkaVraceni(z) {
   if (UZAVRENE.includes(z.stav_poptavky)) return 'uzavrena';
   if (z.stav !== 'vybrana') return 'bez-vyberu';
@@ -102,7 +109,8 @@ function prekazkaVraceni(z) {
   if (z.nabidka_id) return 'schvalena';
   if (VYROBNI_STAVY.has(z.stav_poptavky)) return 'vyroba';
   if (z.stitek_poptavky) return 'stitek';
-  return z.potvrzeno_at ? 'potvrzeno' : null;
+  if (z.potvrzeno_at) return 'potvrzeno';
+  return odvedla(z) ? 'predano' : null;
 }
 
 /**
@@ -118,16 +126,21 @@ function prekazkaVymeny(z, now) {
   return jeNaCeste(z) || z.zasilka_cislo.trim() ? 'odeslana' : null;
 }
 
-/** Co brání vrátit zrušenou zakázku téže pletařce. Se závazným potvrzením ji dokončí, i když už nespolupracuje. */
+/**
+ * Co brání vrátit zrušenou zakázku téže pletařce. Se závazným potvrzením ji dokončí, i když už nespolupracuje.
+ * Bez něj by se z ní stala jen nabídka, za předaný kus ('predano') by odměnu nedostala.
+ */
 function prekazkaNavratu(z, maVybranou) {
   if (UZAVRENE.includes(z.stav_poptavky)) return 'uzavrena';
   if (maVybranou) return 'vybrana';
   if (z.stav !== 'zrusena' || z.cena_prace === null) return 'stav';
+  if (!z.potvrzeno_at && odvedla(z)) return 'predano';
   return z.profil_smazan_at || (!z.potvrzeno_at && z.pletarka_stav !== 'spolupracuje') ? 'pletarka' : null;
 }
 
 // Co po výměně slíbí e-mail pletařce se závaznou smlouvou (vyporadani() v src/pletarky-dohoda.js).
 const SLIBIME_CAST = 'V e-mailu jí slíbíme část odměny podle toho, kolik má hotové, za dokončený kus celou.';
+const SLIBIME_CELOU = 'Kus už má upletený, v e-mailu jí slíbíme celou odměnu.';
 const PODLE_DOMLUVY = 'V e-mailu bude, že odměna za hotovou část platí podle vaší domluvy. Domluvte se s ní dřív, než to potvrdíte.';
 
 const duvodyVymeny = (z) => Object.fromEntries(Object.entries(DUVODY_VYMENY).filter(([kod]) => kod !== 'vzala-zpet' || !z.potvrzeno_at));
@@ -153,16 +166,18 @@ export function moznostiVyberu(z, { now = new Date() } = {}) {
   if (prekazka) return { ...nic, akce: null, prekazka };
 
   const varovani = [];
-  if (prizeOdesla(z)) varovani.push('Příze už k ní odešla. V e-mailu ji požádáme, ať ji pošle zpět.');
+  if (z.upleteno_at) varovani.push('Kus už má upletený. V e-mailu ji požádáme, ať ho i se zbytkem příze pošle nám.');
+  else if (prizeOdesla(z)) varovani.push('Příze už k ní odešla. V e-mailu ji požádáme, ať ji pošle zpět.');
   else if (z.ma_stitek) varovani.push('K zakázce má vydaný štítek Zásilkovny. Jestli jste balík ještě nepodali, napřed štítek zrušte na kartě pletařky.');
   if (z.doruceni === 'prijemce') varovani.push('Balík s přízí je na jméno původní pletařky, přízi nové pošlete sami.');
   const smime = odstoupitOd(z);
   const brzy = smime && smime > prazskeDatum(now);
+  const slibime = z.upleteno_at ? SLIBIME_CELOU : SLIBIME_CAST;
   return {
     ...nic, akce: 'vymenit', prekazka: null, duvody: duvodyVymeny(z), varovani,
     varovaniDuvodu: z.potvrzeno_at ? {
-      vratila: PODLE_DOMLUVY, dohoda: PODLE_DOMLUVY, chyba: SLIBIME_CAST,
-      ...(brzy ? { neozyva: `Podle podmínek můžete odstoupit až od ${ceskeDatum(smime)}. ${SLIBIME_CAST}` } : {}),
+      vratila: PODLE_DOMLUVY, dohoda: PODLE_DOMLUVY, chyba: slibime,
+      ...(brzy ? { neozyva: `Podle podmínek můžete odstoupit až od ${ceskeDatum(smime)}. ${slibime}` } : {}),
     } : {},
   };
 }

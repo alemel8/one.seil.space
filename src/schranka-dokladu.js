@@ -15,7 +15,9 @@
 // platby kartou od Mety). Zálohová faktura, dobropis a ostatní PDF (smlouvy, ceníky)
 // se jen zapíšou se stavem neni_doklad. Doklad, který v One SEIL už je (přišel
 // z Disku nebo ho někdo zadal), nic nového nezaloží: řádek na něj odkáže a doplní mu
-// přílohu, když chybí.
+// přílohu, když chybí. Nezaloží nic ani kopie Dokladu o odměně pletařky, ten je
+// v účtenkách. Faktura pletařky s jiným číslem je nový doklad, i když je ze stejného
+// dne a na stejnou částku (jinaFakturaPletarkySql()).
 //
 // Nastavení: INVOICE_IMAP_PASSWORD (bez něj se schránka nekontroluje), volitelně
 // INVOICE_IMAP_USER (invoice@seil.cz), INVOICE_IMAP_HOST (wes1-imap.wedos.net),
@@ -31,7 +33,8 @@ import { jenDatum } from './prazsky-cas.js';
 import { nahratBrzy } from './gdrive-nahravani.js';
 import { cilPrijateFaktury } from './cil-prijate-faktury.js';
 import { doplnDodavateleTise } from './dodavatel-faktury.js';
-import { vazbaFaktury } from './doklad-odmeny.js';
+import { jeDokladOOdmene, vazbaFaktury } from './doklad-odmeny.js';
+import { jinaFakturaPletarkySql } from './prijata-faktura.js';
 
 /** Po tolika neúspěšných pokusech se příloha nechá být, dál jen tlačítkem na stránce. */
 export const MAX_POKUSU = 5;
@@ -188,7 +191,8 @@ async function najdiVSystemu(sql, { cisloDokladu, ico, dodavatel, datum, celkem 
         (${klic} <> '' AND (
           regexp_replace(upper(number), '[^0-9A-Z]', '', 'g') = ${klic}
           OR regexp_replace(upper(coalesce(supplier_number, '')), '[^0-9A-Z]', '', 'g') = ${klic}))
-        OR (issue_date = ${datum}::date AND total_amount = ${celkem}::numeric)
+        OR (issue_date = ${datum}::date AND total_amount = ${celkem}::numeric
+          AND NOT ${jinaFakturaPletarkySql(sql, cisloDokladu)})
       ))
       OR (${klic} <> '' AND regexp_replace(upper(number), '[^0-9A-Z]', '', 'g') = ${klic}
         AND issue_date = ${datum}::date AND total_amount = ${celkem}::numeric)
@@ -271,6 +275,10 @@ export async function zpracujPrilohu(sql, log, radek, buf, { extract = vytezDokl
 
   const stejne = await najdiVSystemu(sql, { cisloDokladu, ico, dodavatel: supplier, datum, celkem: totalAmount });
   if (stejne.length) return pripojit(stejne);
+  if (await jeDokladOOdmene(sql, cisloDokladu)) {
+    await zapisStav(sql, radek.id, 'v_systemu', { duvod: `Doklad ${cisloDokladu} je v účtenkách u odměny pletařky.`, sha256 });
+    return 'v_systemu';
+  }
 
   const saved = await saveAttachment(buf, mime, 'inv_recv_mail', { log });
   const id = generateId();

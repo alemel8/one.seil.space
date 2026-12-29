@@ -339,7 +339,23 @@ describe('nahrávání na Disk a schránka', { skip: PRESKOCIT }, () => {
     await m.tikNahravani(null, { sql, notify: async () => ({}) });
     const f = await faktura(id);
     assert.equal(f.gdrive_nahravani_pokusy, m.MAX_POKUSU);
+    assert.equal(f.gdrive_nahravani_chyba, 'Soubor přílohy na serveru chybí. Nahrajte ho na detailu faktury znovu.');
     assert.equal(m.stavNahrani(f, { gdrive_nahravat_od: new Date(0) }), 'chyba');
+  });
+
+  test('chybějící soubor vyúčtování pletařky: znovu ho vytvoří One SEIL, nahrát ho nejde', async () => {
+    const id = await zalozFakturu({ cislo: 'DT-10' });
+    const [{ id: odmena }] = await sql`
+      INSERT INTO pletarky_odmeny (shop_id, contact_id, pletarka_id, osloveni_id, poptavka_id, stav, druh, castka, k_vyplate, invoice_id, vyplaceno_dne)
+      VALUES (0, 'dt', 'dt', ${-Math.floor(Math.random() * 1e9) - 1}, 'dt', 'schvalena', 'vyuctovani', 121, 121, ${id}, '2026-11-21') RETURNING id
+    `;
+    try {
+      await m.deleteAttachment((await faktura(id)).attachment_path);
+      await m.tikNahravani(null, { sql, notify: async () => ({}) });
+      assert.equal((await faktura(id)).gdrive_nahravani_chyba, 'Soubor přílohy na serveru chybí. PDF jde vytvořit znovu v Účetnictví → Odměny pletařkám.');
+    } finally {
+      await sql`DELETE FROM pletarky_odmeny WHERE id = ${odmena}`;
+    }
   });
 
   // ── Schránka ────────────────────────────────────────────────

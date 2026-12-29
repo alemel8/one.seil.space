@@ -126,7 +126,8 @@ z kroku 4 a v záložce **Poptávky** nic nepotřebuje, kromě těchto voleb:
   `/api/eshop/pletarky` (registrace, seznam pro slevu, profil; jinak `404`)
   a jen k němu jde v CRM → Pletařky založit pletařku a rozesílat poptávky
   pletařkám (karta Pletařky v detailu poptávky, od migrace 066). Vypnutí tedy
-  vypne i registraci, slevu a poptávky pletařek.
+  vypne i registraci, slevu a poptávky pletařek a schová odměny, které čekají
+  na schválení. Zapnutím se vrátí.
 - **Rozesílání pletařkám** (jen u e-shopu s výrobními kroky, výchozí vypnuté):
   „Automaticky rozesílat poptávky pletařkám“. Nová poptávka z API e-shopu pak
   sama odejde pletařkám, které spolupracují a mají potvrzený e-mail, od 8 do

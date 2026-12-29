@@ -133,6 +133,17 @@ describe('pravidla dohody', () => {
     assert.deepEqual(konec({ duvod: 'neozyva', poLhute: true, predano: true }), ['cela', false], 'předaný kus zaplatíme vždycky');
   });
 
+  test('vypořádání upleteného kusu, který nikam nejel: celá odměna, jen dohodu a odstoupení nemění; kus i zbytek příze zpátky', () => {
+    const konec = (data) => { const v = vyporadani({ upleteno: true, ...data }); return [v.odmena, v.vratitPrizi]; };
+    assert.deepEqual(konec({}), ['cela', true], 'kus má poslat, i když o přízi záznam není');
+    assert.deepEqual(konec({ duvod: 'chyba', poLhute: true, prize: true }), ['cela', true]);
+    assert.deepEqual(konec({ duvod: 'neozyva' }), ['cela', true]);
+    for (const duvod of ['vratila', 'dohoda']) assert.deepEqual(konec({ duvod }), ['dohoda', true], duvod);
+    assert.deepEqual(konec({ duvod: 'neozyva', poLhute: true }), [null, true]);
+    assert.deepEqual(konec({ duvod: 'vratila', kod: true }), ['cela', true], 'číslo zásilky už má');
+    assert.deepEqual(konec({ predano: true, prize: true }), ['cela', false]);
+  });
+
   test('e-mail o změně zakázky: cena, termín a cesta i bez účtu; údaje ze zadání se escapují', () => {
     const zadani = { cislo: 'POP26-0042', coUplest: 'Svetr <M>' };
     const e = emailZmenyZakazky({ brand: ZNACKA, zadani, cena: 12500, termin: '2027-02-05', odkaz: ODKAZ, osloveniId: 17 });

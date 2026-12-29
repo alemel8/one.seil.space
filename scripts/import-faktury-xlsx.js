@@ -276,17 +276,25 @@ const zapamatujZkratky = (id, f) => {
   if (f.predkontace || f.cleneni) zkratky.set(id, { predkontace: f.predkontace, cleneni: f.cleneni });
 };
 
+/** Přiřazenou fakturu POHODA nestornuje ani nevrátí na nezaplacenou: může být u odměny zapsaná jako Zaplaceno jinak. S pohybem v bance ji hlídá syncStatus(). */
+const nechatStav = (existing, f) => f.status === 'Storno' || (existing.status === 'Zaplacena' && f.status !== 'Zaplacena' && !existing.bank_transaction_id);
+
 /**
  * Existující faktura – srovnat stav úhrady s POHODOU.
  * POHODA je zdroj pravdy pro platby, DB se od ní rozejde vždy, když
  * platba dorazí až po předchozím importu.
  */
 async function syncStatus(existing, f) {
+  // Vyúčtování odměny drží částku, kterou má na dokladu pletařka.
+  if (existing.vazba_odmeny === 'nas' && existing.status !== 'Storno' && f.total.toFixed(2) !== num(existing.total_amount).toFixed(2)) {
+    warnings.push(`${f.number}: patří k odměně pletařky, tady ${num(existing.total_amount)} Kč, v POHODĚ ${f.total} Kč. Opravte částku v POHODĚ.`);
+  }
+
   const paidDbe = existing.paid_date ?? null;
   if (existing.status === f.status && paidDbe === f.paidDate) return;
 
-  // Faktura u odměny pletařky: stav vyúčtování mění jen Odměny a banka, přiřazená nejde stornovat.
-  if (existing.vazba_odmeny === 'nas' || (existing.vazba_odmeny && f.status === 'Storno')) {
+  // Faktura u odměny pletařky: stav vyúčtování mění jen Odměny a banka, přiřazená nejde stornovat ani vrátit na nezaplacenou.
+  if (existing.vazba_odmeny === 'nas' || (existing.vazba_odmeny && nechatStav(existing, f))) {
     stats.statusDrift++;
     warnings.push(
       `${f.number}: patří k odměně pletařky, v POHODĚ "${f.status}", tady "${existing.status}" – ` +
@@ -542,8 +550,9 @@ async function importReceived(icoToCompany, today) {
       // Faktura přiřazená k odměně pletařky (src/doklad-odmeny.js): částka ani měna se
       // nemění a nestornuje se, dokud u odměny je.
       const uOdmeny = Boolean(underVs.vazba_odmeny);
-      const stav = zaplaceno || (uOdmeny && f.status === 'Storno') ? underVs : { status: f.status, paid_date: f.paidDate };
-      if (uOdmeny && (f.status === 'Storno' || f.total.toFixed(2) !== num(underVs.total_amount).toFixed(2))) {
+      const nechat = uOdmeny && nechatStav(underVs, f);
+      const stav = zaplaceno || nechat ? underVs : { status: f.status, paid_date: f.paidDate };
+      if (uOdmeny && (nechat || f.total.toFixed(2) !== num(underVs.total_amount).toFixed(2))) {
         warnings.push(
           `${f.number}: patří k odměně pletařky, ponechána částka ${num(underVs.total_amount)} ${underVs.currency} a stav "${stav.status}", ` +
           `v POHODĚ je ${f.total} Kč a "${f.status}"`
@@ -552,7 +561,7 @@ async function importReceived(icoToCompany, today) {
       if (!DRY_RUN) {
         await sql`
           UPDATE accounting_invoices SET
-            number = ${f.number}, supplier_number = ${f.doklad}, status = ${stav.status},
+            number = ${f.number}, supplier_number = ${uOdmeny ? underVs.supplier_number || underVs.number : f.doklad}, status = ${stav.status},
             supplier = ${f.name}, supplier_ico = ${f.ico}, supplier_dic = ${f.dic},
             supplier_address = ${f.street}, supplier_city = ${f.city}, supplier_zip = ${f.zip},
             crm_company_id = COALESCE(crm_company_id, ${f.ico ? icoToCompany.get(f.ico) ?? null : null}),

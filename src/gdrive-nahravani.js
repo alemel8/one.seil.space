@@ -24,6 +24,7 @@ import { getDb } from './db.js';
 import { MEDIA_DIR, attachmentMissing, mimeForFile } from './attachments.js';
 import { sendPushToAll } from './push.js';
 import { maKlienta, cilovaSlozka, vyhradId, nahrajNovy, nahrajVerzi, nazevSouboru, ZapisError } from './gdrive-zapis.js';
+import { vazbaFaktury } from './doklad-odmeny.js';
 import { vyplacenoSql } from './pletarky-vyplata.js';
 
 /** Po tolika neúspěšných pokusech se faktura nechá být, dál jen tlačítkem na detailu. */
@@ -74,7 +75,8 @@ export function stavNahrani(faktura, firma) {
 
 async function nahrajFakturu(sql, f, { root, pamet }) {
   if (attachmentMissing(f.attachment_path)) {
-    throw new ZapisError('Soubor přílohy na serveru chybí. Nahrajte ho na detailu faktury znovu.', { trvala: true });
+    const nase = await vazbaFaktury(sql, f.id) === 'nas';
+    throw new ZapisError(`Soubor přílohy na serveru chybí. ${nase ? 'PDF jde vytvořit znovu v Účetnictví → Odměny pletařkám.' : 'Nahrajte ho na detailu faktury znovu.'}`, { trvala: true });
   }
   const buf = await readFile(path.join(MEDIA_DIR, f.attachment_path));
   const mime = f.attachment_mime || mimeForFile(f.attachment_path);

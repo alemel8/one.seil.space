@@ -295,22 +295,30 @@ nehledá. S platbou ho spáruje `sparujOdmeny()` (`src/pletarky-odmeny.js`) po
 každém stažení z Fio. Bere tytéž pohyby jako dodatečné párování, jen odchozí
 v Kč, i platbu, která přišla dřív, než se odměna schválila. Musí sedět
 variabilní symbol i částka na haléř a taková nezaplacená odměna musí být jen
-jedna, jinak pohyb zůstane na obsluze. Vyúčtování a vlastní fakturu pletařky
-páruje `najdiPrijatouKPlatbe()` jako každou přijatou. Ruční stažení počet
-hlásí zvlášť (`?odmeny=`).
+jedna, jinak pohyb zůstane na obsluze. Pohyb nebo doklad, který zrovna drží
+někdo jiný, nechá po 2 s na příští stažení a pokračuje dalším. Vyúčtování
+a vlastní fakturu pletařky páruje `najdiPrijatouKPlatbe()` jako každou
+přijatou. Ruční stažení počet hlásí zvlášť (`?odmeny=`).
+
+Symbol Dokladu o odměně je 99 a číslice jeho čísla (OD27-0001 = 99270001). Jen
+s číslicemi by ho dostala i cizí faktura 270001 a platba by skončila u ní.
+Vyúčtování a vlastní faktura mají symbol z čísla jako každý doklad.
 
 Ručně jde k dokladu odměny připojit jen odchozí platba v Kč přesně na částku
 k výplatě, dokud odměna zaplacená není a doklad není zrušený
 (`nesediSOdmenou()`, pod zámkem pohybu a dokladu). Jinak se nic nezapíše
-a stránka řekne „Platba nesedí s odměnou. Zapište ji u odměny jako Zaplaceno
-jinak.“ (`?nesedi=<veřejné ID odměny>`). Víc faktur a vyúčtování jednou platbou
+a stránka řekne, která platba připojit jde, kdy odměnu zapsat jako Zaplaceno
+jinak a co s penězi, které se vrátily (`?nesedi=<veřejné ID odměny>`,
+`views/includes/nesedi-odmena.ejs`). Víc faktur a vyúčtování jednou platbou
 rozepíše interní doklad, účtenky ne. Import výpisů z CSV fakturu u odměny
 nespáruje a vypíše ji ke kontrole. Doklad z Už vyplaceno se páruje jako každý jiný.
 
 Zrušené párování vrátí odměnu mezi K výplatě, protože den platby se čte
 z pohybu (`vyplacenoSql()`). Vyúčtování a přiřazená faktura je zase Nezaplacená
-(`odpojPlatbuOdFaktury()`), stejně po zrušení interního dokladu. Odměna zapsaná
-přes Zaplaceno jinak nebo Už vyplaceno zůstane zaplacená.
+(`odpojPlatbuOdFaktury()`), stejně po zrušení interního dokladu; vyúčtování,
+jehož odměna je zrušená, se vrátí na Storno. Odměna zapsaná přes Zaplaceno jinak
+nebo Už vyplaceno zůstane zaplacená. Když se Zaplaceno jinak vezme zpátky a faktura
+platbu v bance má, zůstane zaplacená ke dni pohybu (`vzitPlatbuZpet()`).
 
 **Zrušení interního dokladu** (`zrusInterniDoklad` v `src/interni-doklady.js`,
 tlačítko na detailu dokladu; z Banky vede Zrušit párování pohybu s interním
@@ -573,7 +581,8 @@ měna, stav a interní číslo (`bezVzorce` v `src/csv.js`, jako export objedná
 Jméno klienta přichází z pokladny e-shopu, dodavatel a číslo z dokladu
 z Google Disku, „=…“ by tabulka jinak vzala jako vzorec. Částky a data se
 nemění, záporná částka zůstane číslem. Do 5. 12. 2026 šel text do těchto
-exportů bez ochrany.
+exportů bez ochrany. Export účtenek má jiný tvar a chrání jen jméno na Dokladu
+o odměně: to si do údajů k výplatě píše pletařka sama.
 
 ### Hlídání splatnosti a upomínky
 
@@ -746,16 +755,34 @@ v JSON jako 409. Formulář zamčená pole jen ukáže, routa je nezapíše, ani
 přijdou. Čím doklad u odměny je, se zjišťuje až pod jeho zámkem
 (`vazbaUctenky()`, `vazbaFaktury()`): odměna si doklad zamyká, než si ho přiřadí.
 
+Vlastní fakturu jde k odměně přiřadit, jen když jí v Bance nepatří platba, která
+nesedí s její částkou, a do Už vyplaceno jen fakturu, která už je zaplacená.
+Opravené číslo přiřazené faktury dostane i odměna a s ním symbol, dokud není
+zaplacená: podle nich se platí a páruje. Kdo číslo faktury mění, ukládá ho proto
+přes `upravitFakturu()` (`src/pletarky-odmeny.js`).
+
+PDF, které z disku zmizelo, vytvoří znovu `dokoncitDoklad()` se `znovu: true`
+ze snímku u odměny, i zrušené. E-mail přitom neposílá.
+
 PDF Dokladu o odměně nese adresu a datum narození pletařky. Vydá se jen s právem
 *Odměny pletařkám*, bez něj je to 404 a v Účtenkách na něj nevede odkaz.
 Vyúčtování má jen to, co každá přijatá faktura, a zvláštní právo nechce.
 
 Soubor z Google Disku ani ze schránky na faktury vyúčtování nezmění, jen na něj
-odkáže. Import z POHODY mu přepíše číslo a doplní předkontaci a členění DPH, nic
-víc; číslo dokladu se proto čte z `pletarky_odmeny.cislo`. Přiřazené faktuře
-nechá částku a měnu a nestornuje ji. Rozdíl oproti POHODĚ vypíše ke kontrole.
+odkáže. Kopie Dokladu o odměně přijatou fakturu nezaloží, náklad už nese účtenka
+(`jeDokladOOdmene()`): z Disku skončí chybou, ze schránky jako Už v One SEIL.
+Faktura pletařky s jiným číslem je nový doklad, i když má stejné datum a částku
+jako jiná její faktura (`jinaFakturaPletarkySql()` v `src/prijata-faktura.js`);
+za dvě zakázky přijdou klidně týž den dvě stejné. U ostatních dodavatelů dál
+stačí IČO, datum a částka.
 
-Zrušený doklad odměny se nepočítá do nákladů (*Náklady firmy*). Vyúčtování se na
+Import z POHODY vyúčtování přepíše číslo a doplní předkontaci a členění DPH, nic
+víc; číslo dokladu se proto čte z `pletarky_odmeny.cislo`. Přiřazené faktuře
+nechá částku, měnu, číslo od pletařky a úhradu zapsanou jako Zaplaceno jinak
+a nestornuje ji. Rozdíl oproti POHODĚ vypíše ke kontrole.
+
+Zrušený doklad odměny se nepočítá do nákladů (*Náklady firmy*) a zrušené
+vyúčtování ani do přijatých faktur na kartě firmy v CRM. Vyúčtování se na
 Google Disk nahraje, až když je zaplacené: do té doby jde zrušit a v archivu by
 zůstal doklad, který neplatí (`fakturyKNahrani()`).
 
@@ -781,7 +808,8 @@ a zakládala mezi ostatní závazky, tak to dělá export rovnou za ni. Rozřaze
 **Evidenční čísla přijatých dokladů přiděluje POHODA** z vlastních číselných
 řad. Kdybychom poslali `numberRequested` s cizím číslem, import padne na
 duplicitě. Číslo od dodavatele proto jde do `originalDocument` (pole *Doklad*)
-a jeho číslice do `symVar`, aby se dala spárovat platba. U vydaných faktur
+a jeho číslice do `symVar`, aby se dala spárovat platba. Doklad o odměně
+pletařky má v `symVar` symbol odměny, pod kterým se platí. U vydaných faktur
 je naopak autoritou naše řada, takže číslo posíláme.
 
 **`dateTax` vydané faktury je `taxable_date`**, ne datum vystavení – do přiznání
@@ -1780,8 +1808,9 @@ zapsané poptávky push nedostane.
 **Nastavení po e-shopech** (detail e-shopu, záložka Poptávky, tabulka
 `shop_poptavky`): kdo poptávky vyřizuje (viz výš; po výměně hláška s počtem
 převedených), výrobní kroky (jejich vypnutí vypne i registraci, slevu
-a poptávky pletařek), automatické rozesílání pletařkám (`pletarky_automaticky`,
-jen s výrobními kroky, bez nich se ukládá vypnuté; níž), odkaz do účtu pletařky
+a poptávky pletařek a schová odměny, které čekají na schválení), automatické
+rozesílání pletařkám (`pletarky_automaticky`, jen s výrobními kroky, bez nich se
+ukládá vypnuté; níž), odkaz do účtu pletařky
 (`pletarky_odkaz`, jen s výrobními kroky: https:// adresa stránky na webu
 e-shopu, na www nezáleží, bez hesla, dotazu a kotvy; prázdný = e-maily
 pletařkám bez tlačítka do účtu), přirážka k práci pletařky v procentech (0 až
@@ -1822,6 +1851,8 @@ vybraný, i nevybrané: řádek oslovení zůstane se stejným id, vrátí se na
 a odpověď, rozhodnutí i všechno, co k zakázce patřilo, se vynuluje. Znovu nic
 nedostane pletařka, která odmítla, ani ta se závazným potvrzením nebo po výměně:
 nové zadání by přepsalo smlouvu, zakázka se jí vrací (níž, Vrácení a výměna).
+Ani ta, která kus už předala nebo má odměnu: o obojí by přišla, na další kus
+patří nová poptávka.
 Neodešlo má Poslat znovu. Potvrzení tlačítka to řekne („… byla jim zrušena nebo
 jsme ji zadali jinde“) a historie rozeslání uvede počet znovu oslovených.
 
@@ -1982,7 +2013,7 @@ co zrovna jde, řekne `moznostiVyberu()`:
 
 | | Vrátit výběr (`vratitVyber`) | Vyměnit pletařku (`vymenitPletarku`) |
 |---|---|---|
-| Kdy | na výběru ještě nic nestojí: objednávka, schválená nabídka, stav Příze odeslaná a dál, štítek Zásilkovny ani závazné potvrzení | některé z toho už je, a hotový kus ještě nejede k zákazníkovi (číslo zásilky, předání dopravci) |
+| Kdy | na výběru ještě nic nestojí: objednávka, schválená nabídka, stav Příze odeslaná a dál, štítek Zásilkovny, závazné potvrzení, předaný kus ani odměna | některé z toho už je, a hotový kus ještě nejede k zákazníkovi (číslo zásilky, předání dopravci) |
 | Důvod | vybraná omylem, nebo nabídku vzala zpět | zakázku vrátila, neozývá se, dohoda, naše chyba; bez závazného potvrzení i že nabídku vzala zpět |
 | Původní oslovení | omyl: zpátky na Nabídla; vzala zpět: Odmítla bez ceny a termínu | Zrušeno s důvodem (`duvod_zruseni`), závazné potvrzení i domluvené změny u něj zůstanou |
 | Poptávka | beze změny | z Příze odeslaná nebo Poslat zákazníkovi zpátky na Objednaná |
@@ -2001,9 +2032,10 @@ potvrzením je zase vybraná, smlouva platí beze změny a přijde jí „Zakáz
 pokračuje“. Po výměně se poptávka vrátí i na stav Příze odeslaná nebo Poslat
 zákazníkovi, dokud nikdo nezapsal, že je příze zpátky; po zrušení ho nastaví
 obsluha. Bez něj je zpátky mezi nabídkami
-a vybírá se znovu. Od pletařky, která přízi dostala a zakázku už nemá, se čeká
-na její vrácení (`cekaSeNaPrizi()`), dokud obsluha nezapíše, že je zpátky
-(`prizeJeZpatky()`, `prize_zpet_at`).
+a vybírá se znovu; té, která kus už předala nebo má odměnu, takhle zakázku vrátit
+nejde (`predano`), za předaný kus by odměnu nedostala. Od pletařky, která přízi
+dostala a zakázku už nemá, se čeká na její vrácení (`cekaSeNaPrizi()`), dokud
+obsluha nezapíše, že je zpátky (`prizeJeZpatky()`, `prize_zpet_at`).
 
 Dokud se závazné potvrzení odesílá (nejvýš 10 minut), vrácení, výměna ani návrat
 neprojdou, obsluha to má zkusit za chvíli.
@@ -2012,8 +2044,11 @@ neprojdou, obsluha to má zkusit za chvíli.
 oslovení Odesláno, Nabídla, Neodešlo i Vybraná (→ Zrušeno) a po commitu pošle
 čekajícím „Poptávka už není aktuální“, vybrané „Zakázka byla zrušena“. Se
 závazným potvrzením v něm stojí, co bude s odměnou a s přízí (body 7.1 a 7.2
-podmínek): rozhoduje, jestli jí odešla příze, jestli už má číslo zásilky a jestli
-kus předala dopravci (`konecZakazky()`, `vyporadani()`).
+podmínek): rozhoduje, jestli jí odešla příze, jestli má upleteno, jestli už má
+číslo zásilky a jestli kus předala dopravci (`konecZakazky()`, `vyporadani()`).
+Za upletený kus je odměna celá a pletařka ho i se zbytkem příze pošle nám, stejně
+po výměně z jiného důvodu než dohoda, vrácení zakázky a odstoupení po termínu.
+Když je o odměně už rozhodnuto, e-mail jen řekne, že se na ní nic nemění.
 **Hotová bez vybrané pletařky** (uložení se stavem Hotová, rozhodnutí majitele
 7. 12. 2026) uzavře stejně Odesláno, Nabídla a Neodešlo, odmítnutá zůstanou;
 čekající dostanou „Poptávka už není aktuální“, historie „Poptávka hotová bez
@@ -2179,9 +2214,10 @@ z podmínek. S novým zněním se musí změnit ve stejném nasazení:
   `emailPotvrzeni()` v `src/pletarky-emaily.js` a `ODPOVED_NA_FOTKY_DNU`
   v `src/pletarky-postup.js`;
 - bod 6.2, odměna do 14 dnů od převzetí, nejpozději 30 dnů od předání:
-  `ODMENA_PO_PREVZETI_DNU` a `ODMENA_PO_PREDANI_DNU` v `src/pletarky-postup.js`;
+  `ODMENA_PO_PREVZETI_DNU` a `ODMENA_PO_PREDANI_DNU` v `src/pletarky-postup.js`,
+  po zrušení `splatnostSchvalene()` v `src/pletarky-odmeny.js`;
 - body 6.2, 7.1, 7.2 a 8.2, odměna a příze po zrušení: `vyporadani()`
-  v `src/pletarky-dohoda.js`, `VETY_ODMENY` a `VETA_PRIZE_ZPET`
+  v `src/pletarky-dohoda.js`, `VETY_ODMENY`, `VETA_PRIZE_ZPET` a `VETA_KUS_ZPET`
   v `src/pletarky-emaily.js`;
 - bod 8.2, odstoupit smíme po 14 dnech od termínu: `CEKANI_PO_TERMINU_DNU`
   v `src/pletarky-dohoda.js` a věta „ani do 14 dnů po termínu“ v `teloVymeny()`
@@ -5081,10 +5117,10 @@ node --env-file=.env scripts/import-faktury-xlsx.js --sync-status # + srovnání
    doklad POHODY; řádek bez data se přeskočí s varováním,
 3. kontrolní shoda dodavatel + datum + částka → jen varování do logu.
 
-Faktura u odměny pletařky si nechá částku a měnu, viz Doklad u odměny pletařky
-u Účtenek. Vyúčtování, které k odměně vystavil One SEIL, se v kroku 2 najde
-i podle variabilního symbolu (číslo bez pomlček), aby se nezaložilo podruhé,
-když ho do POHODY někdo zapíše ručně.
+Faktura u odměny pletařky si nechá částku, měnu a číslo od pletařky, viz Doklad
+u odměny pletařky u Účtenek. Vyúčtování, které k odměně vystavil One SEIL, se
+v kroku 2 najde i podle variabilního symbolu (číslo bez pomlček), aby se
+nezaložilo podruhé, když ho do POHODY někdo zapíše ručně.
 
 **Mapování částek:** `amount` je součet všech sazeb (`Kč 0`, `Kč snížená`,
 `Kč základní`, `Kč 2 snížená`), `vat_amount` součet všech DPH sazeb.

@@ -27,7 +27,7 @@ import { drzet, soubeh } from './pomocnici/soubeh.js';
 import { udajeKVyplate, ulozUdaje, ulozVyuctovani } from '../src/pletarky-odmeny.js';
 import { nactiZakazky } from '../src/pletarky-postup.js';
 import { fakturaDo } from '../src/pletarky-vyplata.js';
-import { registrujUcetEshopu, smazatPletarku, zalozPletarku } from '../src/pletarky.js';
+import { registrujUcetEshopu, smazatPletarku, ulozPletarku, zalozPletarku } from '../src/pletarky.js';
 import { zalozPoptavku } from '../src/poptavky.js';
 
 const NOW = new Date('2027-03-10T10:00:00Z');
@@ -194,6 +194,21 @@ describe('údaje k výplatě', { skip: PRESKOCIT }, () => {
     assert.deepEqual(await uloz(pl, { narozeni: '1980-01-01' }), ULOZENO);
     assert.deepEqual(await vyplneno(pl), { ...VSE, narozeni: null, iban: IBAN });
     assert.deepEqual(await uloz(pl, { narozeni: 'nesmysl' }), STEJNE, 'pole, které se nedrží, nemůže být špatně');
+  });
+
+  test('datum narození zmizí hned, jak se k profilu uloží IČO; jiná změna profilu se údajů netýká', async () => {
+    const pl = await pletarka();
+    await uloz(pl, VSE);
+    const pred = await udaje(pl);
+    assert.equal((await ulozPletarku(sql, pl.id, { region: 'Brno', ico: '' })).ok, true);
+    assert.deepEqual(await ulozPletarku(sql, pl.id, { ico: '12345678' }), { chyby: { ico: 'ico' } });
+    assert.deepEqual(await udaje(pl), pred);
+    assert.equal((await ulozPletarku(sql, pl.id, { ico: ICO })).ok, true);
+    const po = await udaje(pl);
+    assert.deepEqual({ ...po, zmeneno: null }, { ...pred, narozeni: null, zmeneno: null });
+    assert.notEqual(po.zmeneno, pred.zmeneno, 'stránka, která datum ještě ukazuje, pozná změnu');
+    assert.equal((await ulozPletarku(sql, pl.id, { ico: ICO, region: 'Praha' })).ok, true);
+    assert.deepEqual(await udaje(pl), po);
   });
 
   test('stránka se staršími údaji nic nepřepíše', async () => {
@@ -402,6 +417,17 @@ describe('údaje k výplatě', { skip: PRESKOCIT }, () => {
     const [v] = await soubeh(sql, (tx) => tx`UPDATE pletarky SET ico = ${ICO} WHERE id = ${pl.id}`, [(s) => uloz(pl, { narozeni: VSE.narozeni, ucet: UCET }, {}, s)]);
     assert.deepEqual(v, ULOZENO, 's IČO stačí číslo účtu');
     assert.equal((await udaje(pl)).narozeni, null);
+  });
+
+  test('IČO uložené do profilu současně s údaji: datum narození nezůstane, ať je první kdokoli', async () => {
+    for (const icoNapred of [true, false]) {
+      const pl = await pletarka();
+      await uloz(pl, VSE);
+      const prace = [(s) => ulozPletarku(s, pl.id, { ico: ICO }), (s) => uloz(pl, { narozeni: '1980-01-01' }, {}, s)];
+      const vysledky = await soubeh(sql, zamekProfilu(pl), icoNapred ? prace : prace.reverse());
+      assert.deepEqual(vysledky.map((v) => v.ok), [true, true]);
+      assert.equal((await udaje(pl)).narozeni, null);
+    }
   });
 
   test('na rozeslání poptávky, které drží profil po dobu odesílání, se nečeká', async () => {

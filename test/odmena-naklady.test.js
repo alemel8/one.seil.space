@@ -6,11 +6,12 @@
 //    i bez odměny (vlastní faktura, Už vyplaceno), odměna náklad nepřidá ani neubere;
 //  - naklady(), rozpad po zdrojích, přehled domů i cash flow říkají totéž a ostatní
 //    stornované doklady počítají dál jako dřív;
+//  - zrušené vyúčtování není v závazcích ani v přijatých fakturách na kartě firmy;
 //  - ekonomika objednávky má práci jednou: odměny, které k poptávce jsou, i pletařky,
 //    kterou nahradila jiná, a u vybrané bez odměny domluvenou cenu. Vidí ji jen ten,
 //    kdo vidí poptávku;
 //  - do POHODY jde doklad s předkontací a členěním DPH z nastavení, bez nich jako
-//    ostatní, stornovaný vůbec. Jméno a adresa v XML nic nerozbijí;
+//    ostatní, stornovaný vůbec, ani v exportu bez výběru. Jméno a adresa v XML nic nerozbijí;
 //  - vyúčtování se na Google Disk nahraje, až když je zaplacené.
 //
 // Jede proti běžícímu serveru a místní databázi, ven nic neposílá, po sobě uklidí.
@@ -21,15 +22,20 @@
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import Fastify from 'fastify';
 import postgres from 'postgres';
 import { BASE, PRESKOCIT, lokalniDatabaze, serverBezi } from './pomocnici/server.js';
+import { verejna } from './pomocnici/verejne.js';
 import { ICO, NOW, S_VYUCTOVANIM, den, kdy, odmenyKTestu, smlouva } from './pomocnici/odmeny.js';
 import { normalizujIco } from '../src/ares.js';
+import { closeAll } from '../src/db.js';
 import { nactiEkonomikuObjednavky } from '../src/ekonomika-objednavky.js';
 import { financePoZdrojich, naklady } from '../src/finance.js';
 import { fakturyKNahrani, stavNahrani } from '../src/gdrive-nahravani.js';
 import { bezOdmeny, priraditFakturu, uzVyplaceno, zapsatPlatbu, zrusitOdmenu } from '../src/pletarky-odmeny.js';
-import { dataFinanci } from '../src/prehled-domu.js';
+import { dataFinanci, neuhrazeneFaktury } from '../src/prehled-domu.js';
+import invoicesRoutes from '../src/routes/invoices.js';
+import receiptsRoutes from '../src/routes/receipts.js';
 
 // Náklady se sčítají za celou firmu a vedle běží další testy: každý test má svůj
 // měsíc v roce, ve kterém nikdo jiný doklady nemá.
@@ -134,7 +140,7 @@ describe('odměna v účetnictví', { skip: PRESKOCIT }, () => {
 
     test('Už vyplaceno a Bez odměny náklad nepřidají a zrušením ho neuberou', async () => {
       const mesic = novyMesic();
-      const [paragon, prijata] = [await od.uctenka({ receipt_date: `${mesic}-03`, amount: 1600, total_amount: 1600 }), await od.faktura({ issue_date: `${mesic}-04` })];
+      const [paragon, prijata] = [await od.uctenka({ receipt_date: `${mesic}-03`, amount: 1600, total_amount: 1600 }), await od.faktura({ issue_date: `${mesic}-04`, status: 'Zaplacena', paid_date: `${mesic}-06` })];
       const pred = { faktury: 800, uctenky: 1600, eshop: 0, dokladu: 2 };
       assert.deepEqual(await naklad(mesic), pred);
       const odmeny = [];
@@ -175,6 +181,39 @@ describe('odměna v účetnictví', { skip: PRESKOCIT }, () => {
     });
   });
 
+  // ── Závazky a karta firmy ─────────────────────────────────────
+
+  test('zrušené vyúčtování není v závazcích', async () => {
+    const zavazky = async () => { const { pocet, castka } = (await neuhrazeneFaktury(sql, [shop.id])).zavazky; return [pocet, castka]; };
+    const [pocet, castka] = await zavazky();
+    const { id } = ok(await od.schval(await od.zakazka(shop, S_VYUCTOVANIM)));
+    assert.deepEqual(await zavazky(), [pocet + 1, castka + 800]);
+    await zrus(id);
+    assert.deepEqual(await zavazky(), [pocet, castka]);
+  });
+
+  test('karta firmy: zrušené vyúčtování v přijatých fakturách není, ostatní stornované doklady ano', async () => {
+    const firma = `odmk${od.r}`;
+    await sql`INSERT INTO crm_companies (id, name) VALUES (${firma}, ${`Firma ${od.r}`})`;
+    try {
+      const { id } = ok(await od.schval(await od.zakazka(shop, S_VYUCTOVANIM)));
+      const doklady = [(await od.odmena(id)).invoice_id, (await od.faktura({ status: 'Storno', amount: 500, total_amount: 500 })).id];
+      await sql`UPDATE accounting_invoices SET crm_company_id = ${firma} WHERE id = ANY(${doklady})`;
+      /** [počet a součet přijatých faktur, počet v záložce Faktury] */
+      const karta = async () => {
+        const html = await (await spravce.get(await verejna(sql, `/crm/firmy/${firma}`))).text();
+        const [, pocet, soucet] = html.match(/Přijaté faktury od firmy \((\d+)\)<\/div><div class="kpi-value">([^<]*) CZK</) ?? [];
+        const [, vsech] = html.match(/>Faktur<\/div><div class="kpi-value">(\d+)</) ?? [];
+        return [Number(pocet), Number(soucet?.replace(/[^\d,.]/g, '').replace(',', '.')), Number(vsech)];
+      };
+      assert.deepEqual(await karta(), [2, 1300, 2]);
+      await zrus(id);
+      assert.deepEqual(await karta(), [1, 500, 2], 'v seznamu záložky zůstane');
+    } finally {
+      await sql`DELETE FROM crm_companies WHERE id = ${firma}`;
+    }
+  });
+
   // ── Ekonomika objednávky ──────────────────────────────────────
 
   describe('ekonomika objednávky', () => {
@@ -197,7 +236,7 @@ describe('odměna v účetnictví', { skip: PRESKOCIT }, () => {
       const nacti = await objednavka(x);
       assert.equal(await nakup(nacti), 800);
       const f = await od.faktura({ amount: 850, vat_amount: 178.5, total_amount: 1028.5 });
-      const { id } = ok(await priraditFakturu(sql, { osloveniId: x.o, invoiceId: f.id, potvrzeno: true, duvod: 'Práce navíc', now: NOW }));
+      const { id } = ok(await priraditFakturu(sql, { osloveniId: x.o, invoiceId: f.id, potvrzeno: true, duvod: 'Práce navíc', celkem: '1028.50', rozdily: 'castka', now: NOW }));
       const e = await nacti();
       assert.deepEqual([e.prace.nakup, e.prace.zisk, e.prace.znamy, e.prace.skryto], [850, 150, true, false], 'za kolik je bez DPH');
       await zaplat(id, 1028.5);
@@ -288,6 +327,34 @@ describe('odměna v účetnictví', { skip: PRESKOCIT }, () => {
       const text = await res.text();
       return { status: res.status, text, doklady: text.split('<dat:dataPackItem ').slice(1) };
     };
+    /**
+     * Export bez výběru. Datum exportu zapíše každému dokladu a vedle běží další testy,
+     * proto jede nad kopií tabulky, ve které jsou jen doklady `ids`.
+     */
+    async function exportujVse(agenda, ids) {
+      const [routy, tabulka] = agenda === 'uctenky' ? [receiptsRoutes, 'receipts'] : [invoicesRoutes, 'accounting_invoices'];
+      const [schema, databaze] = [`odmeny_${od.r}`, process.env.DATABASE_URL];
+      const app = Fastify();
+      await sql`CREATE SCHEMA ${sql(schema)}`;
+      try {
+        await sql`CREATE TABLE ${sql(`${schema}.${tabulka}`)} (LIKE ${sql(`public.${tabulka}`)})`;
+        await sql`INSERT INTO ${sql(`${schema}.${tabulka}`)} SELECT * FROM ${sql(`public.${tabulka}`)} WHERE id = ANY(${ids})`;
+        const url = new URL(databaze);
+        url.searchParams.set('search_path', `${schema},public`);
+        process.env.DATABASE_URL = url.href;
+        await closeAll();
+        await app.register(routy);
+        const res = await app.inject({ method: 'POST', url: `/ucetnictvi/${agenda}/pohoda-xml`, payload: {} });
+        const [{ exportovano }] = await sql`SELECT COUNT(*)::int AS exportovano FROM ${sql(`public.${tabulka}`)} WHERE id = ANY(${ids}) AND pohoda_exported_at IS NOT NULL`;
+        assert.equal(exportovano, 0, 'skutečných dokladů se export nedotkl');
+        return { status: res.statusCode, doklady: res.body.split('<dat:dataPackItem ').slice(1) };
+      } finally {
+        await app.close();
+        await closeAll();
+        process.env.DATABASE_URL = databaze;
+        await sql`DROP SCHEMA ${sql(schema)} CASCADE`;
+      }
+    }
     const hodnota = (xml, vzor) => xml.match(vzor)?.[1] ?? null;
     const zkratky = (xml) => [
       hodnota(xml, /<inv:accounting>\s*<typ:ids>([^<]*)<\/typ:ids>/), hodnota(xml, /<inv:classificationVAT>\s*<typ:ids>([^<]*)<\/typ:ids>/),
@@ -307,6 +374,10 @@ describe('odměna v účetnictví', { skip: PRESKOCIT }, () => {
         assert.equal(hodnota(xml, /<typ:company>(.*)<\/typ:company>/), VXML.jmeno, druh);
         doklady[druh] = { id, xml, dokladId: o.receipt_id ?? o.invoice_id };
       }
+      // Účtenka, která u odměny není, má symbol dál ze svého čísla.
+      const paragon = await od.uctenka({ number: 'P-270001', payment_method: 'Karta' });
+      const { doklady: [xmlParagonu] } = await exportuj('uctenky', paragon.id);
+      assert.deepEqual([hodnota(xmlParagonu, /<inv:symVar>([^<]*)</), hodnota(xmlParagonu, /<inv:originalDocument>([^<]*)</)], ['270001', 'P-270001']);
       const { xml } = doklady['prijate-faktury'];
       assert.deepEqual([hodnota(xml, /<typ:street>(.*)<\/typ:street>/), hodnota(xml, /<typ:city>(.*)<\/typ:city>/)], [VXML.ulice, VXML.mesto]);
 
@@ -314,6 +385,18 @@ describe('odměna v účetnictví', { skip: PRESKOCIT }, () => {
       for (const [druh, { id, dokladId }] of Object.entries(doklady)) {
         await zrus(id);
         assert.equal((await exportuj(druh, dokladId)).status, 400, druh);
+      }
+    });
+
+    test('export bez výběru: platný doklad se symbolem odměny, zrušený v něm není', async () => {
+      for (const [agenda, volby] of [['uctenky', {}], ['prijate-faktury', S_VYUCTOVANIM]]) {
+        const [platna, zrusena] = [ok(await od.schval(await od.zakazka(shop, volby))), ok(await od.schval(await od.zakazka(shop, volby)))];
+        await zrus(zrusena.id);
+        const o = await od.odmena(platna.id);
+        const ids = [o, await od.odmena(zrusena.id)].map((x) => x.receipt_id ?? x.invoice_id);
+        const { status, doklady } = await exportujVse(agenda, ids);
+        assert.equal(status, 200, agenda);
+        assert.deepEqual(doklady.map((xml) => [hodnota(xml, /<inv:originalDocument>([^<]*)</), hodnota(xml, /<inv:symVar>([^<]*)</)]), [[o.cislo, o.vs]], agenda);
       }
     });
 

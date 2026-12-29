@@ -11,6 +11,7 @@
 
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { copyFile, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -20,7 +21,8 @@ import { promisify } from 'node:util';
 import postgres from 'postgres';
 import { PRESKOCIT, lokalniDatabaze } from './pomocnici/server.js';
 import { ICO, NOW, S_VYUCTOVANIM, den, odmenyKTestu } from './pomocnici/odmeny.js';
-import { priraditFakturu, uzVyplaceno, zrusitOdmenu } from '../src/pletarky-odmeny.js';
+import { najdiPrijatouKPlatbe } from '../src/banka.js';
+import { priraditFakturu, uzVyplaceno, zapsatPlatbu, zrusitOdmenu } from '../src/pletarky-odmeny.js';
 
 const STROM = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const spust = promisify(execFile);
@@ -123,6 +125,22 @@ describe('import z POHODY a odměny', { skip: PRESKOCIT }, () => {
     assert.equal(await kolikFaktur(), pocet);
   });
 
+  test('vyúčtování má v POHODĚ jinou částku: propojí se a rozdíl se vypíše, se stejnou nic', async () => {
+    const { id, cislo } = await vyuctovani();
+    const pred = await radek(id);
+    const jinak = vPohode({ Doklad: cislo, Datum: pred.issue_date });
+    // Dokud to v POHODĚ nikdo neopraví, řekne to i každý další import.
+    for (const beh of ['propojeno 1', 'propojeno 0']) {
+      const vypis = await naimportuj([jinak]);
+      assert.ok(vypis.includes(beh), vypis);
+      assert.ok(vypis.includes(`! ${jinak.Číslo}: patří k odměně pletařky, tady 800 Kč, v POHODĚ 650 Kč. Opravte částku v POHODĚ.`), vypis);
+    }
+    assert.deepEqual([(await radek(id)).total_amount, (await radek(id)).number], [800, jinak.Číslo]);
+    const stejne = await vyuctovani();
+    const bez = await naimportuj([vPohode({ Doklad: stejne.cislo, Celkem: 800, 'Kč 0': 800 })]);
+    assert.ok(bez.includes('propojeno 1') && !bez.includes('Opravte částku'), bez);
+  });
+
   test('vyúčtování zapsané v POHODĚ jen se symbolem: najde se a nezaloží se podruhé', async () => {
     const { id, cislo } = await vyuctovani();
     const pred = await radek(id);
@@ -176,9 +194,31 @@ describe('import z POHODY a odměny', { skip: PRESKOCIT }, () => {
     assert.deepEqual([(await radek(id)).status, (await radek(id)).paid_date], ['Zaplacena', den(1)]);
   });
 
+  test('přiřazená faktura zapsaná jako Zaplaceno jinak: POHODA bez likvidace ji nevrátí na nezaplacenou', async () => {
+    const { odmena, id } = await vlastniFaktura({ number: `FJ${od.r}`, supplier_number: '' });
+    assert.equal((await zapsatPlatbu(sql, { id: odmena, dne: den(-1), duvod: 'Zaplaceno v hotovosti', now: NOW })).ok, true);
+    const nelikvidovana = vPohode({ Doklad: `FJ${od.r}`, Celkem: 800, 'Kč 0': 800, 'K likvidaci': 800 });
+    assert.match(await naimportuj([nelikvidovana]), /patří k odměně pletařky, ponechána částka 800 CZK a stav "Zaplacena", v POHODĚ je 800 Kč a "Nezaplacena"/);
+    assert.match(await naimportuj([nelikvidovana], '--sync-status'), /patří k odměně pletařky, v POHODĚ "Nezaplacena", tady "Zaplacena" – ponecháno/);
+    const po = await radek(id);
+    assert.deepEqual([po.number, po.status, po.paid_date], [nelikvidovana.Číslo, 'Zaplacena', den(-1)]);
+  });
+
+  test('přiřazená faktura si nechá číslo od pletařky, ať je v POHODĚ v poli Doklad cokoli: podle něj se páruje platba', async () => {
+    for (const doklad of ['', 'ručně']) {
+      const cislo = `2027${crypto.randomInt(100000, 1000000)}`;
+      const { odmena, id } = await vlastniFaktura({ number: cislo, supplier_number: '' });
+      const radekPohody = vPohode({ Varsym: cislo, Doklad: doklad, Celkem: 800, 'Kč 0': 800 });
+      await naimportuj([radekPohody]);
+      const po = await radek(id);
+      assert.deepEqual([po.number, po.supplier_number], [radekPohody.Číslo, cislo], doklad);
+      assert.equal(await najdiPrijatouKPlatbe(sql, { vs: (await od.odmena(odmena)).vs, castka: 800, mena: 'CZK' }), id, doklad);
+    }
+  });
+
   test('doklad z Už vyplaceno: částka zůstane; po odpojení se chová jako každý jiný', async () => {
     const x = await od.zakazka(shop);
-    const f = await od.faktura({ number: `FU${od.r}`, supplier_number: '' });
+    const f = await od.faktura({ number: `FU${od.r}`, supplier_number: '', status: 'Zaplacena', paid_date: den(-3) });
     const v = await uzVyplaceno(sql, { osloveniId: x.o, invoiceId: f.id, castka: 800, kVyplate: 800, vyplacenoDne: den(-3), now: NOW });
     assert.equal(v.ok, true, JSON.stringify(v));
     const radekPohody = vPohode({ Doklad: `FU${od.r}` });

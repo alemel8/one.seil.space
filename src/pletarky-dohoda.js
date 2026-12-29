@@ -182,22 +182,25 @@ export function odstoupitOd(o) {
 /**
  * Na čem jsme s pletařkou, když závazně potvrzená zakázka skončí výměnou nebo
  * zrušením: { odmena, vratitPrizi }.
- *   odmena      – 'cela' (kus je hotový, má číslo zásilky nebo ho předala),
- *                 'cast' (podle toho, jakou část kusu má hotovou, bod 7.1),
- *                 'dohoda' (jak jsme se domluvili), null (odstoupení pro
- *                 prodlení, podmínky odměnu neslibují, bod 8.2);
+ *   odmena      – 'cela' (kus je hotový: má upleteno, má číslo zásilky nebo ho
+ *                 předala), 'cast' (podle toho, jakou část kusu má hotovou, bod
+ *                 7.1), 'dohoda' (jak jsme se domluvili), null (odstoupení pro
+ *                 prodlení, podmínky odměnu neslibují, bod 8.2). Dohodu ani
+ *                 odstoupení samo Upleteno nepřebije, číslo zásilky a předání ano;
  *   vratitPrizi – má nám poslat zpátky přízi a co z ní je; po předání nikdy.
  *
- * duvod   – důvod výměny, '' = zrušená poptávka
- * poLhute – uběhlo už CEKANI_PO_TERMINU_DNU dnů od termínu?
- * kod     – odešlo jí číslo zásilky pro zákazníka?
- * predano – předala kus dopravci?
- * prize   – odešla jí příze?
+ * duvod    – důvod výměny, '' = zrušená poptávka
+ * poLhute  – uběhlo už CEKANI_PO_TERMINU_DNU dnů od termínu?
+ * kod      – odešlo jí číslo zásilky pro zákazníka?
+ * predano  – předala kus dopravci?
+ * upleteno – oznámila, že má upleteno?
+ * prize    – odešla jí příze?
  */
-export function vyporadani({ duvod = '', poLhute = false, kod = false, predano = false, prize = false } = {}) {
+export function vyporadani({ duvod = '', poLhute = false, kod = false, predano = false, upleteno = false, prize = false } = {}) {
   let odmena = 'cast';
   if (predano || kod) odmena = 'cela';
   else if (duvod === 'vratila' || duvod === 'dohoda') odmena = 'dohoda';
   else if (duvod === 'neozyva' && poLhute) odmena = null;
-  return { odmena, vratitPrizi: !predano && (prize || kod) };
+  else if (upleteno) odmena = 'cela';
+  return { odmena, vratitPrizi: !predano && (prize || kod || upleteno) };
 }

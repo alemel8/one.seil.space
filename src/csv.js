@@ -2,8 +2,9 @@
  * Buňky exportu CSV pro Excel, LibreOffice i Numbers: každá hodnota
  * v uvozovkách, uvnitř zdvojené uvozovky, oddělovač středník, na začátku
  * souboru BOM. Používají ho exporty objednávek (src/routes/accounting.js)
- * a vydaných a přijatých faktur (src/routes/invoices.js); export účtenek
- * v src/routes/receipts.js má jiný tvar a tuhle ochranu nemá.
+ * a vydaných a přijatých faktur (src/routes/invoices.js). Export účtenek
+ * v src/routes/receipts.js má jiný tvar a tuhle ochranu má v něm jen jméno
+ * na Dokladu o odměně.
  *
  * ## Text zvenku jako vzorec
  *

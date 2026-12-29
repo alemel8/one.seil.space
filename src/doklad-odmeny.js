@@ -58,6 +58,19 @@ export async function vazbaFaktury(sql, id) {
 }
 
 /**
+ * Je to číslo Dokladu o odměně, i zrušeného? Ten je v účtenkách, přijatá faktura
+ * z jeho kopie nevzniká. Bez ohledu na mezery, pomlčky a velikost písmen.
+ */
+export async function jeDokladOOdmene(sql, cislo) {
+  const klic = String(cislo || '').toUpperCase().replace(/[^0-9A-Z]/g, '');
+  if (!klic) return false;
+  const [radek] = await sql`
+    SELECT 1 FROM pletarky_odmeny
+     WHERE druh = 'doklad' AND regexp_replace(upper(cislo), '[^0-9A-Z]', '', 'g') = ${klic} LIMIT 1`;
+  return Boolean(radek);
+}
+
+/**
  * Stornovaný doklad zrušené odměny. Do nákladů nepatří: žádný náklad nebyl
  * a nové schválení vystaví nový doklad. Jen tenhle, ostatní stornované doklady
  * se počítají dál. Podmínka do dotazu, `f` je přijatá faktura, `r` účtenka.

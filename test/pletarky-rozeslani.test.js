@@ -1315,6 +1315,7 @@ describe('zakázky pletařek nad databází', { skip: PRESKOCIT }, () => {
     if (!sql) return;
     const soubory = await sql`
       SELECT a.path FROM attachments a JOIN poptavky p ON p.id = a.poptavka_id WHERE p.shop_id = ANY(${shopIds})`;
+    await sql`DELETE FROM pletarky_odmeny WHERE shop_id = ANY(${shopIds})`;
     await sql`DELETE FROM poptavky WHERE shop_id = ANY(${shopIds})`;
     await sql`DELETE FROM pletarky_airtable WHERE shop_id = ANY(${shopIds})`;
     if (emaily.length) await sql`DELETE FROM crm_contacts WHERE LOWER(email) = ANY(${emaily})`;
@@ -1730,7 +1731,7 @@ describe('zakázky pletařek nad databází', { skip: PRESKOCIT }, () => {
     const oA = await osloveni(p, 'a', 'vybrana');
     const oB = await osloveni(p, 'b', 'nevybrana');
     const zrusene = await zrus(p.id);
-    assert.deepEqual(zrusene, [{ id: oA, pletarkaId: pl.a.id, puvodni: 'vybrana', potvrzeno: false, kod: false, predano: false, prize: false }]);
+    assert.deepEqual(zrusene, [{ id: oA, pletarkaId: pl.a.id, puvodni: 'vybrana', potvrzeno: false, kod: false, predano: false, upleteno: false, prize: false }]);
     assert.equal((await radek(oB)).stav, 'nevybrana');
     assert.deepEqual((await akce(p.id, 'zruseni')).map((x) => x.detail.vybrana), [pl.a.id]);
     const posta = postak();
@@ -2014,12 +2015,12 @@ describe('zakázky pletařek nad databází', { skip: PRESKOCIT }, () => {
     const [stara, nova] = [await pletarka(s, 'oa'), await pletarka(s, 'ob')];
     const p = await poptavka(s);
     const o = await osloveni(p, 'oa', 'nabidla');
-    // Všechno, co mohlo zůstat z minula, kromě smlouvy: se smlouvou se znovu neoslovuje.
+    // Všechno, co mohlo zůstat z minula, kromě smlouvy a předaného kusu: s nimi se znovu neoslovuje.
     await sql`
       UPDATE poptavky_pletarky
          SET stav = 'zrusena', rozhodnuto_at = NOW(), zapsal = ${autor}, zprava = 'Zvládnu.', podminky_verze = '2026-01-05', plati_do = '2026-02-01',
              zivnost = '{"stav":"plati"}', potvrdit_samo = FALSE, prize_prijata_dne = '2026-01-20', prize_zpet_at = NOW(), upleteno_at = NOW(),
-             doplnit_text = 'Zašít konce.', doplnit_at = NOW(), zasilka_cislo = 'Z1234567890', predano_at = NOW(), doruceno_at = NOW()
+             doplnit_text = 'Zašít konce.', doplnit_at = NOW(), zasilka_cislo = 'Z1234567890'
        WHERE id = ${o}`;
     await sql`INSERT INTO pletarky_zpravy (osloveni_id, druh, klic, data, pokusu, pokus_at, odeslano_at) VALUES (${o}, 'zbyva', 'souhlas', '{}', 1, NOW(), NOW())`;
     const v = await rozeslatPoptavku(sql, p.id, { now: NOW, rucne: true, uzivatelId: autor, posli: postak().posli, push: pushe().push, ...rychle });
@@ -2034,24 +2035,34 @@ describe('zakázky pletařek nad databází', { skip: PRESKOCIT }, () => {
   const NEPREPSAT = Object.freeze({
     'závazné potvrzení': (db, id) => db`UPDATE poptavky_pletarky SET potvrzeno_at = NOW() WHERE id = ${id}`,
     'vyměněná': (db, id) => db`UPDATE poptavky_pletarky SET duvod_zruseni = 'vratila' WHERE id = ${id}`,
+    'předaný kus': (db, id) => db`UPDATE poptavky_pletarky SET predano_at = NOW() WHERE id = ${id}`,
+    'převzatý kus': (db, id) => db`UPDATE poptavky_pletarky SET doruceno_at = NOW() WHERE id = ${id}`,
+    'odměna': (db, id) => db`
+      INSERT INTO pletarky_odmeny (shop_id, contact_id, pletarka_id, osloveni_id, poptavka_id, stav, druh, castka, k_vyplate)
+      SELECT p.shop_id, p.contact_id, p.id, o.id, o.poptavka_id, 'schvalena', 'drive', 1500, 1500 FROM poptavky_pletarky o JOIN pletarky p ON p.id = o.pletarka_id WHERE o.id = ${id}`,
   });
 
-  test('znovu se neosloví zakázka se závazným potvrzením, vyměněná, ani nevybraná, když ji má jiná: seznam', async () => {
+  test('znovu se neosloví zakázka se závazným potvrzením, vyměněná, s předaným kusem nebo odměnou, ani nevybraná, když ji má jiná: seznam', async () => {
     const s = await eshop('seznam');
-    for (const k of ['sa', 'sb', 'sc', 'sd', 'se', 'sf']) await pletarka(s, k);
+    for (const k of ['sa', 'sb', 'sc', 'sd', 'se', 'sf', 'sg', 'sh', 'si', 'sj']) await pletarka(s, k);
     const p = await poptavka(s);
     const o = {};
-    for (const [k, stav] of [['sa', 'zrusena'], ['sb', 'zrusena'], ['sc', 'zrusena'], ['sd', 'nevybrana'], ['se', 'nevybrana'], ['sf', 'odmitla']]) {
-      o[k] = await osloveni(p, k, stav);
-    }
+    for (const [k, stav] of [
+      ['sa', 'zrusena'], ['sb', 'zrusena'], ['sc', 'zrusena'], ['sd', 'nevybrana'], ['se', 'nevybrana'], ['sf', 'odmitla'],
+      ['sg', 'zrusena'], ['sh', 'zrusena'], ['si', 'zrusena'], ['sj', 'zrusena'],
+    ]) o[k] = await osloveni(p, k, stav);
     await NEPREPSAT['závazné potvrzení'](sql, o.sb);
     await NEPREPSAT['vyměněná'](sql, o.sc);
     await NEPREPSAT['závazné potvrzení'](sql, o.se);
+    await NEPREPSAT['předaný kus'](sql, o.sg);
+    await NEPREPSAT['převzatý kus'](sql, o.sh);
+    for (const id of [o.si, o.sj]) await NEPREPSAT['odměna'](sql, id);
+    await sql`UPDATE pletarky_odmeny SET stav = 'storno' WHERE osloveni_id = ${o.sj}`;
     const komu = async (volby = { vcetneZrusenych: true }) => (await kandidati(sql, p.id, { now: NOW, ...volby })).map((k) => k.id);
-    assert.deepEqual(await komu(), [pl.sa.id, pl.sd.id]);
+    assert.deepEqual(await komu(), [pl.sa.id, pl.sd.id, pl.sj.id], 'zrušená odměna nebrání');
     assert.deepEqual(await komu({}), [], 'automatika nikoho');
     await sql`UPDATE poptavky_pletarky SET stav = 'vybrana' WHERE id = ${o.sf}`;
-    assert.deepEqual(await komu(), [pl.sa.id], 'nevybraná se vrací, jen když zakázku nikdo nemá');
+    assert.deepEqual(await komu(), [pl.sa.id, pl.sj.id], 'nevybraná se vrací, jen když zakázku nikdo nemá');
   });
 
   test('znovu se neosloví, co se mezitím změnilo: rozhoduje kontrola pod zámkem poptávky', async () => {
@@ -2109,7 +2120,7 @@ describe('zakázky pletařek nad databází', { skip: PRESKOCIT }, () => {
     }
   });
 
-  test('zápis nového zadání nepřepíše smlouvu, ani kdyby vznikla během odesílání e-mailu', async () => {
+  test('zápis nového zadání nepřepíše smlouvu, předaný kus ani odměnu, ani kdyby vznikly během odesílání e-mailu', async () => {
     const s = await eshop('zapis');
     await pletarka(s, 'zz');
     for (const [popis, zmen] of Object.entries(NEPREPSAT)) {

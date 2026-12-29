@@ -26,8 +26,9 @@ import { soubeh } from './pomocnici/soubeh.js';
 import { DNES, ICO, JINY_UCET, NOW, S_VYUCTOVANIM, UDAJE, den, kdy, odmenyKTestu } from './pomocnici/odmeny.js';
 import { MEDIA_DIR } from '../src/attachments.js';
 import { emailDokladu, emailZmenyUctu, emailZrusenehoDokladu } from '../src/pletarky-emaily.js';
-import { bezOdmeny, dokoncitDoklad, posliZmenuUctu, priraditFakturu, ulozUdaje, zrusitOdmenu } from '../src/pletarky-odmeny.js';
+import { bezOdmeny, dokoncitDoklad, posliZmenuUctu, priraditFakturu, ulozUdaje, zapsatPlatbu, zrusitOdmenu } from '../src/pletarky-odmeny.js';
 import { NEJISTE } from '../src/pletarky-postup.js';
+import { smazatPletarku } from '../src/pletarky.js';
 import { renderOdmenaHtml } from '../src/pdf.js';
 import { zapisUdalost } from '../src/poptavky.js';
 
@@ -42,7 +43,7 @@ const ZNACKY = '<b>Jana</b> & "syn" <script>alert(1)</script>';
 describe('text dokladu', () => {
   const issuer = { name: 'Firma s.r.o.', ico: '12345678', dic: 'CZ12345678', address: 'Ulice 1', zip: '110 00', city: 'Praha', country: '' };
   const odmena = (data = {}) => ({
-    druh: 'doklad', cislo: 'OD27-0001', vs: '270001', castka: '1500.00', k_vyplate: '1500.00', duvod: 'Tajný důvod', predmet: 'Upletení kusu z příze objednatele: čepice, 1 kus',
+    druh: 'doklad', cislo: 'OD27-0001', vs: '99270001', castka: '1500.00', k_vyplate: '1500.00', duvod: 'Tajný důvod', predmet: 'Upletení kusu z příze objednatele: čepice, 1 kus',
     poptavka_cislo: 'POP27-0012', predano: '2027-03-04', vystaveno: '2027-03-22', splatnost: '2027-04-03',
     prijemce: { ...UDAJE, ico: '', platceDph: false, zivnost: null, ujednano: null }, ...data,
   });
@@ -62,7 +63,7 @@ describe('text dokladu', () => {
       'Zakázka POP27-0012, smlouva potvrzená 5. 1. 2027',
       'Předmět Upletení kusu z příze objednatele: čepice, 1 kus',
       'Částka 1 500 Kč Dílo předáno 4. 3. 2027 Vystaveno 22. 3. 2027 Splatnost 3. 4. 2027',
-      'Platba převodem na účet zhotovitele končící 5399/0800, variabilní symbol 270001',
+      'Platba převodem na účet zhotovitele končící 5399/0800, variabilní symbol 99270001',
       'Schválil a zaúčtoval Olga Obsluhová, 22. 3. 2027 v 10:15',
       'Zhotovitel nejedná jako podnikatel. Z odměny se nesráží daň ani pojistné.',
       'Firma s.r.o. · IČO 12345678 · DIČ CZ12345678',
@@ -145,7 +146,7 @@ describe('e-maily o odměně', () => {
     assert.ok(text(emailZmenyUctu({ brand, ucetKonec: '5399/0800', maDoklad: true }).html).includes(DODATEK));
     const zruseny = emailZrusenehoDokladu({ brand, cislo: 'OD27-0001' });
     assert.equal(zruseny.subject, 'Doklad OD27-0001 jsme zrušili');
-    assert.ok(text(zruseny.html).includes('tenhle doklad už neplatí. Nový vám pošleme, nemusíte nic dělat.'));
+    assert.ok(text(zruseny.html).includes('tenhle doklad už neplatí. Když k zakázce bude nový, pošleme vám ho.'));
   });
 
   test('bez dlouhé pomlčky a bez provedených značek', () => {
@@ -240,7 +241,7 @@ describe('dokončení dokladu', { skip: PRESKOCIT }, () => {
     assert.deepEqual(issuer, firma ?? {});
     assert.deepEqual(zbytek, { smlouva: { potvrzena: den(-40) }, ucetKonec: '5399/0800', schvalil: 'Olga Obsluhová, 10. 3. 2027 v 11:00' });
     assert.deepEqual([odmena.cislo, odmena.vs, odmena.castka, odmena.poptavka_cislo, odmena.predano, odmena.vystaveno, odmena.splatnost, odmena.prijemce.jmeno, odmena.prijemce.ucet],
-      [cislo, cislo.replace(/\D/g, ''), '800.00', x.p.cislo, den(-20), DNES, DNES, UDAJE.jmeno, UDAJE.ucet]);
+      [cislo, `99${cislo.replace(/\D/g, '')}`, '800.00', x.p.cislo, den(-20), DNES, DNES, UDAJE.jmeno, UDAJE.ucet]);
     // Doklad z nich jde složit a nic z toho, co na něj nepatří, v něm není.
     const html = await renderOdmenaHtml(s.tvorba[0]);
     for (const tajne of [UDAJE.ucet, UDAJE.iban, 'Jiná Osoba']) assert.ok(!html.includes(tajne));
@@ -340,6 +341,136 @@ describe('dokončení dokladu', { skip: PRESKOCIT }, () => {
     assert.deepEqual(await dokonci(id, znovu), { ok: true, bezeZmeny: false });
     assert.equal(znovu.tvorba.length, 1);
     assert.ok(existsSync(path.join(MEDIA_DIR, (await priloha(await od.odmena(id))).soubor)));
+  });
+
+  test('PDF odeslaného nebo zrušeného dokladu zmizelo z disku: Zkusit znovu ho vytvoří a e-mail neposílá', async () => {
+    for (const volby of [{}, S_VYUCTOVANIM]) {
+      const x = await od.zakazka(shop, volby);
+      const { id, cislo } = await od.schval(x);
+      const s = naoko();
+      await dokonci(id, s);
+      const pred = await od.odmena(id);
+      for (const kolo of ['odeslaný', 'zrušený']) {
+        if (kolo === 'zrušený') await zrusitOdmenu(sql, { id, duvod: 'Omyl', now: NOW, znacka, posli: async () => {} });
+        const { soubor } = await priloha(pred);
+        await unlink(path.join(MEDIA_DIR, soubor));
+        const z = naoko();
+        assert.deepEqual(await dokonci(id, z), kolo === 'zrušený' ? { chyba: 'nenalezeno' } : { ok: true, bezeZmeny: true }, `${kolo}: samo se nic netvoří`);
+        assert.equal(z.tvorba.length, 0);
+        const spatne = naoko({ pdfSpadne: true });
+        assert.deepEqual(await dokonci(id, spatne, { znovu: true }), { chyba: 'neodeslano', text: 'PDF se nepodařilo vytvořit' }, kolo);
+        assert.deepEqual(await dokonci(id, z, { znovu: true, uzivatelId: kdo }), { ok: true, bezeZmeny: false }, kolo);
+        assert.deepEqual([z.tvorba.length, z.zpravy.length, z.tvorba[0].odmena.cislo], [1, 0, cislo]);
+        assert.equal(await obsah((await priloha(pred)).soubor), `%PDF ${cislo} 1`);
+        assert.deepEqual(await dokonci(id, z, { znovu: true }), kolo === 'zrušený' ? { chyba: 'nenalezeno' } : { ok: true, bezeZmeny: true }, `${kolo}: soubor už je`);
+        assert.equal(z.tvorba.length, 1);
+        assert.deepEqual((await od.udalosti(x)).at(-1).text, `PDF dokladu ${cislo} vytvořené znovu`);
+        assert.equal((await od.udalosti(x)).at(-1).created_by, kdo);
+      }
+      const { odeslano_at: kdyOdeslano, chyba, pokusu } = await od.odmena(id);
+      assert.deepEqual([kdyOdeslano, chyba, pokusu], [pred.odeslano_at, '', 1], 'co se ví o e-mailu, se nemění');
+    }
+  });
+
+  test('znovu vytvořené PDF je stejné i po zrušené registraci a smazané poptávce, i s dnem smlouvy', async () => {
+    for (const [osloveni, smlouva] of [[{}, { potvrzena: den(-40) }], [{ potvrzeno_at: null, potvrzeni: null }, { dohodnuto: den(-44) }]]) {
+      const x = await od.zakazka(shop, { stav: 'hotova', osloveni });
+      const { id } = await od.schval(x, { uzivatelId: kdo });
+      const s = naoko();
+      await dokonci(id, s);
+      await unlink(path.join(MEDIA_DIR, (await priloha(await od.odmena(id))).soubor));
+      assert.equal((await smazatPletarku(sql, x.pl.id, { uplne: true })).ok, true);
+      await sql`DELETE FROM poptavky WHERE id = ${x.p.id}`;
+      assert.deepEqual(await dokonci(id, s, { znovu: true }), { ok: true, bezeZmeny: false });
+      const [poprve, znovu] = s.tvorba;
+      assert.deepEqual([poprve.smlouva, znovu.smlouva], [smlouva, smlouva]);
+      assert.equal(await renderOdmenaHtml(znovu), await renderOdmenaHtml(poprve));
+    }
+  });
+
+  test('zrušený doklad, který PDF nikdy neměl, ho nedostane ani přes Zkusit znovu', async () => {
+    const { id } = await od.schval(await od.zakazka(shop));
+    await zrusitOdmenu(sql, { id, duvod: 'Omyl', now: NOW, znacka });
+    const s = naoko();
+    assert.deepEqual(await dokonci(id, s, { znovu: true }), { chyba: 'nenalezeno' });
+    assert.equal(s.tvorba.length, 0);
+  });
+
+  test('dvojí klepnutí na obnovu PDF: na disku zůstane jeden soubor', async () => {
+    const { id, cislo } = await od.schval(await od.zakazka(shop));
+    await dokonci(id, naoko());
+    const o = await od.odmena(id);
+    await unlink(path.join(MEDIA_DIR, (await priloha(o)).soubor));
+    const pred = await souboryDokladu(cislo);
+    const s = naoko();
+    const vysledky = await Promise.all([1, 2, 3].map(() => dokonci(id, s, { znovu: true })));
+    assert.equal(vysledky.filter((v) => v.ok && !v.bezeZmeny).length, 1);
+    for (const v of vysledky) assert.ok(v.ok || v.chyba === 'bezi', JSON.stringify(v));
+    const nove = (await souboryDokladu(cislo)).filter((n) => !pred.includes(n));
+    assert.deepEqual(nove, [(await priloha(o)).soubor]);
+    assert.equal(s.zpravy.length, 0);
+  });
+
+  test('po nejistém pokusu se nezapomene, že e-mail možná odešel; při zrušení se to pletařka dozví', async () => {
+    const chybaPosty = (statusCode, resendName) => Object.assign(new Error('Resend error: nejde to'), { resendName, statusCode });
+    const nejiste = naoko({ postaSpadne: chybaPosty(500, 'internal_server_error') });
+    const zrus = async (id) => {
+      const zpravy = [];
+      const v = await zrusitOdmenu(sql, { id, duvod: 'Špatná částka', now: NOW, znacka, posli: async (z) => { zpravy.push(z.subject); } });
+      return [v.email, zpravy.length];
+    };
+    const priciny = [
+      ['limit', { postaSpadne: chybaPosty(429, 'rate_limit_exceeded') }, 'Resend error: nejde to'],
+      ['stejný klíč, jiný obsah', { postaSpadne: chybaPosty(409, 'invalid_idempotent_request') }, 'Resend error: nejde to'],
+      ['PDF', { pdfSpadne: true }, 'PDF se nepodařilo vytvořit'],
+    ];
+    for (const [popis, spatne, duvod] of priciny) {
+      const { id } = await od.schval(await od.zakazka(shop));
+      await dokonci(id, nejiste);
+      if (spatne.pdfSpadne) await unlink(path.join(MEDIA_DIR, (await priloha(await od.odmena(id))).soubor));
+      for (const volby of [{}, {}, { znovu: true }]) {
+        const v = await dokonci(id, naoko(spatne), volby);
+        assert.deepEqual(v, { chyba: 'neodeslano', text: `${NEJISTE}. Poslední pokus: ${duvod}` }, popis);
+        assert.equal((await od.odmena(id)).chyba, v.text);
+      }
+      assert.deepEqual(await zrus(id), [true, 1], popis);
+    }
+    // Spadlý proces: pokus nemá výsledek, další skončí jistou chybou.
+    const spadl = await od.schval(await od.zakazka(shop));
+    await sql`UPDATE pletarky_odmeny SET pokusu = 1, pokus_at = NOW() - INTERVAL '11 minutes' WHERE id = ${spadl.id}`;
+    await dokonci(spadl.id, naoko({ postaSpadne: new Error('výpadek') }));
+    assert.deepEqual(await zrus(spadl.id), [true, 1]);
+    // Jen jisté chyby: neodešlo nic a psát není o čem.
+    const jista = await od.schval(await od.zakazka(shop));
+    for (let i = 0; i < 2; i++) assert.deepEqual(await dokonci(jista.id, naoko({ postaSpadne: new Error('výpadek') })), { chyba: 'neodeslano', text: 'výpadek' });
+    assert.deepEqual(await zrus(jista.id), [null, 0]);
+  });
+
+  test('zaplacená dřív, než doklad odešel: e-mail už platbu neslibuje', async () => {
+    const odkaz = 'https://www.na-miru-test.cz/ucet/penezenka';
+    const sOdkazem = await od.eshop({ penezenka_odkaz: odkaz });
+    for (const [popis, zaplat] of [
+      ['v bance', async (id) => od.zaplat(await od.odmena(id), { dne: den(2) })],
+      ['jinak', (id) => zapsatPlatbu(sql, { id, dne: den(2), duvod: 'V hotovosti', now: kdy(3) })],
+    ]) {
+      const x = await od.zakazka(sOdkazem);
+      const { id } = await od.schval(x);
+      await dokonci(id, naoko({ postaSpadne: new Error('výpadek') }));
+      await zaplat(id);
+      const s = naoko();
+      assert.deepEqual(await dokonci(id, s), { ok: true, bezeZmeny: false }, popis);
+      const t = text(s.zpravy[0].html);
+      assert.ok(t.includes(`odměnu 800 Kč za zakázku ${x.p.cislo} jsme vám zaplatili 12. 3. 2027 . Doklad je v příloze.`), t);
+      assert.ok(t.includes('Když něco nesedí, napište nám.') && !t.includes('Nesedí to') && !t.includes('pošleme'), t);
+    }
+    // Po nejistém pokusu jde totéž co minule: jiný obsah pod stejným klíčem by pošta odmítla.
+    const { id } = await od.schval(await od.zakazka(sOdkazem));
+    const prvni = naoko({ postaSpadne: Object.assign(new Error('x'), { resendName: 'application_error', statusCode: null }) });
+    await dokonci(id, prvni);
+    await od.zaplat(await od.odmena(id));
+    const s = naoko();
+    await dokonci(id, s);
+    assert.deepEqual([s.zpravy[0].html, s.zpravy[0].idempotencyKey], [prvni.zpravy[0].html, prvni.zpravy[0].idempotencyKey]);
   });
 
   test('odkaz do Peněženky jen když je vyplněný a e-shop má výrobní kroky', async () => {
@@ -496,5 +627,18 @@ describe('dokončení dokladu', { skip: PRESKOCIT }, () => {
     assert.equal(await posliZmenuUctu(sql, (await od.pletarka(shop, { udaje: null })).id, s.volby), false, 'bez účtu není co psát');
     assert.equal(await posliZmenuUctu(sql, 'neni', s.volby), false);
     assert.equal(s.zpravy.length, 3);
+  });
+
+  test('e-mail o změně účtu: o dokladu nemluví kvůli zrušené odměně ani kvůli odměně z jiného e-shopu', async () => {
+    const zrusena = await od.zakazka(shop);
+    await zrusitOdmenu(sql, { id: (await od.schval(zrusena)).id, duvod: 'Omyl', now: NOW, znacka, posli: async () => {} });
+    const jinde = await od.zakazka(shop);
+    const cizi = await od.schval(await od.zakazka(await od.eshop()));
+    await sql`UPDATE pletarky_odmeny SET contact_id = ${jinde.pl.contact_id} WHERE id = ${cizi.id}`;
+    for (const [popis, x] of [['zrušená', zrusena], ['jiný e-shop', jinde]]) {
+      const s = naoko();
+      assert.equal(await posliZmenuUctu(sql, x.pl.id, s.volby), true);
+      assert.ok(!text(s.zpravy[0].html).includes('U odměny, na kterou'), popis);
+    }
   });
 });

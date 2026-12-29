@@ -5,12 +5,14 @@
 //    na nich jde jen předkontace, členění DPH, poznámka a u platné účtenky stav,
 //    i když formulář pošle všechno. Smazat ani vyměnit PDF nejde, ani po zrušení;
 //  - přiřazenou fakturu a doklad z Už vyplaceno jde upravit, ale ne smazat,
-//    stornovat ani jim změnit částku nebo měnu, dokud u odměny jsou;
+//    stornovat ani jim změnit částku nebo měnu, dokud u odměny jsou. Opravené
+//    číslo vlastní faktury dostane i nezaplacená odměna, platí se podle něj;
 //  - doklad, který odměnou není, se chová jako dřív;
 //  - PDF Dokladu o odměně (datum narození, adresa) otevře jen ten, kdo má právo
 //    na Odměny pletařkám, a bez něj na něj nevede ani odkaz;
 //  - soubor z Google Disku ani ze schránky faktur se do vyúčtování nedostane
-//    a k projektu ho nikdo nepřiřadí;
+//    a k projektu ho nikdo nepřiřadí. Kopie Dokladu o odměně druhý náklad nezaloží
+//    a faktura pletařky s jiným číslem se nepřipojí k cizí jen podle dne a částky;
 //  - úprava, stav a smazání počkají na přiřazení dokladu a vidí ho. Zámek drží
 //    v testu druhé spojení.
 //
@@ -21,7 +23,7 @@
 
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { generateKeyPairSync } from 'node:crypto';
+import { generateKeyPairSync, randomInt } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { readFile, readdir, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -33,7 +35,7 @@ import { ICO, NOW, S_VYUCTOVANIM, den, odmenyKTestu } from './pomocnici/odmeny.j
 import { MEDIA_DIR } from '../src/attachments.js';
 import { importujSoubor } from '../src/gdrive-import.js';
 import { zalozInterniDoklad, zrusInterniDoklad } from '../src/interni-doklady.js';
-import { dokoncitDoklad, priraditFakturu, uzVyplaceno, zrusitOdmenu } from '../src/pletarky-odmeny.js';
+import { dokoncitDoklad, priraditFakturu, uzVyplaceno, zapsatPlatbu, zrusitOdmenu } from '../src/pletarky-odmeny.js';
 import { zpracujPrilohu } from '../src/schranka-dokladu.js';
 
 const UCTENKY = '/ucetnictvi/uctenky';
@@ -98,15 +100,25 @@ describe('doklad k odměně v účetnictví', { skip: PRESKOCIT }, () => {
     assert.equal(v.ok, true, JSON.stringify(v));
     return { x, odmena: v.id, id: f.id };
   }
-  /** Starší doklad připojený přes Už vyplaceno: { x, odmena, id }. */
+  /** Starší doklad připojený přes Už vyplaceno, faktura je zaplacená: { x, odmena, id }. */
   async function vyplacenoDriv(druh, sloupce) {
     const x = await od.zakazka(shop);
-    const d = await od[druh](sloupce);
+    const d = await od[druh]({ ...(druh === 'faktura' ? { status: 'Zaplacena', paid_date: den(-3) } : {}), ...sloupce });
     const v = await uzVyplaceno(sql, {
       osloveniId: x.o, [druh === 'uctenka' ? 'receiptId' : 'invoiceId']: d.id, castka: 800, kVyplate: 800, vyplacenoDne: den(-3), now: NOW,
     });
     assert.equal(v.ok, true, JSON.stringify(v));
     return { x, odmena: v.id, id: d.id };
+  }
+
+  /** Číslo faktury, které nikdo jiný nemá, a symbol, který z něj vyjde. */
+  const noveCislo = () => { const vs = String(randomInt(1e9, 9e9)); return { cislo: `FV-${vs.slice(0, 4)}/${vs.slice(4)}`, vs }; };
+  /** Číslo a symbol, podle kterých se odměna platí. */
+  const platiSe = async (odmena) => { const { cislo, vs } = await od.odmena(odmena); return { cislo, vs }; };
+  /** Formulář detailu s jiným číslem faktury, zbytek beze změny. Částky formulář přiřazené faktury neposílá. */
+  async function sCislem(id, cislo, navic = {}) {
+    const { supplier, supplier_ico: ico, issue_date: vystaveno, due_date: splatnost } = await radek(id);
+    return { number: cislo, supplier, supplier_ico: ico, issue_date: vystaveno, due_date: splatnost, vat_deductible: 'on', ...navic };
   }
 
   /** Celý řádek dokladu, časy jako text s mikrosekundami. */
@@ -217,6 +229,19 @@ describe('doklad k odměně v účetnictví', { skip: PRESKOCIT }, () => {
       assert.ok(existsSync(path.join(MEDIA_DIR, pred.attachment_path)));
     });
 
+    test('PDF zmizelo z disku: detail pošle do Odměn, u ostatních dokladů chce nahrát nové', async () => {
+      const PDF_ZNOVU = 'PDF jde vytvořit znovu v Účetnictví → Odměny pletařkám.';
+      const chybi = { attachment_path: `chybi-${od.r}.pdf`, attachment_mime: 'application/pdf' };
+      const nase = [await dokladOOdmene(), await vyuctovani()];
+      for (const { id } of nase) await unlink(path.join(MEDIA_DIR, (await radek(id)).attachment_path));
+      for (const { id } of [...nase, await od.uctenka(chybi), await od.faktura(chybi)]) {
+        const html = await stranka(sPravem, cesta(id));
+        assert.ok(html.includes('Doklad chybí.'), id);
+        const jeNas = nase.some((d) => d.id === id);
+        assert.deepEqual([html.includes(PDF_ZNOVU), html.includes('Nahrajte jej prosím znovu')], [jeNas, !jeNas], id);
+      }
+    });
+
     test('smazat nejde a doklad i soubor zůstanou', async () => {
       const { id } = await dokladOOdmene();
       const pred = await radek(id);
@@ -267,6 +292,16 @@ describe('doklad k odměně v účetnictví', { skip: PRESKOCIT }, () => {
       }
     });
 
+    test('export CSV: jméno pletařky je v jedné buňce a není vzorec, ostatní řádky beze změny', async () => {
+      const { id } = await dokladOOdmene();
+      await sql`UPDATE receipts SET vendor = ${'=HYPERLINK("http://priklad.invalid/","Jana"), DiS.'} WHERE id = ${id}`;
+      const jina = await od.uctenka({ vendor: '=Obchod, s.r.o.' });
+      const radky = (await (await spravce.get(`${UCTENKY}/export.csv`)).text()).split('\n');
+      const zacina = (d, jmeno) => radky.some((r) => r.startsWith(`${d.id},${d.number},${jmeno},,800.00,`));
+      assert.ok(zacina(await radek(id), `"'=HYPERLINK(""http://priklad.invalid/"",""Jana""), DiS."`));
+      assert.ok(zacina(jina, '=Obchod, s.r.o.'), 'ostatní jako dřív');
+    });
+
     test('detail zamčená pole jen ukáže, v seznamu nejde smazat ani stornovat', async () => {
       const { id, odmena } = await dokladOOdmene();
       const { internal_number: cislo } = await radek(id);
@@ -298,9 +333,16 @@ describe('doklad k odměně v účetnictví', { skip: PRESKOCIT }, () => {
       const pred = await radek(id);
       const firem = async () => (await sql`SELECT COUNT(*)::int AS n FROM crm_companies WHERE name IN (${pred.supplier}, ${FAKTURA_JINAK.supplier})`)[0].n;
       const pocet = await firem();
-      const res = await uloz(id, { ...FAKTURA_JINAK, ...FAKTURA_SMI, project_id: '', shop_id: '' });
-      assert.equal(kam(res), await adresa(id, '?saved=1'));
-      assert.deepEqual(await zmeneno(id, pred), FAKTURA_SMI);
+      // Firma s jejím IČO v CRM je: kdyby ji uložení hledalo, faktura by se k ní přiřadila.
+      const firma = `odmd${od.r}`;
+      await sql`INSERT INTO crm_companies (id, name, ico) VALUES (${firma}, ${`Dodavatel ${od.r}`}, ${ICO})`;
+      try {
+        const res = await uloz(id, { ...FAKTURA_JINAK, ...FAKTURA_SMI, project_id: '', shop_id: '' });
+        assert.equal(kam(res), await adresa(id, '?saved=1'));
+        assert.deepEqual(await zmeneno(id, pred), FAKTURA_SMI);
+      } finally {
+        await sql`DELETE FROM crm_companies WHERE id = ${firma}`;
+      }
       assert.equal(await firem(), pocet);
 
       // Zamčená pole formulář neposílá, bez dat projde a co nepřišlo, zůstane.
@@ -395,6 +437,52 @@ describe('doklad k odměně v účetnictví', { skip: PRESKOCIT }, () => {
       assert.deepEqual(jine, { supplier_city: 'Tajnov', notes: 'Jen poznámka' });
     });
 
+    test('opravené číslo vlastní faktury dostane i nezaplacená odměna a s ním symbol', async () => {
+      const [prvni, druhe] = [noveCislo(), noveCislo()];
+      const { id, odmena } = await vlastniFaktura({ number: prvni.cislo, supplier_number: '' });
+      assert.deepEqual(await platiSe(odmena), prvni);
+      assert.equal(kam(await uloz(id, await sCislem(id, ` ${druhe.cislo} `))), await adresa(id, '?saved=1'));
+      assert.deepEqual([(await radek(id)).number, await platiSe(odmena)], [druhe.cislo, druhe]);
+      // Odmítnutá úprava nemění nic, číslo bez číslic nemá symbol, jako při přiřazení.
+      assert.equal(kam(await uloz(id, await sCislem(id, prvni.cislo, { total_amount: '1' }))), await adresa(id, '?error=odmena-prirazena&upravit=1'));
+      assert.deepEqual(await platiSe(odmena), druhe);
+      const bezCislic = `Faktura za čepici ${od.r.replace(/\d/g, 'x')}`;
+      await uloz(id, await sCislem(id, bezCislic));
+      assert.deepEqual(await platiSe(odmena), { cislo: bezCislic, vs: '' });
+    });
+
+    test('číslo odměny zůstane, když je zaplacená, z Už vyplaceno nebo ho má faktura od dodavatele zvlášť', async () => {
+      const prvni = noveCislo();
+      const bankou = await vlastniFaktura({ number: prvni.cislo, supplier_number: '' });
+      await od.zaplat({ invoice_id: bankou.id });
+      assert.equal(kam(await uloz(bankou.id, await sCislem(bankou.id, noveCislo().cislo))), await adresa(bankou.id, '?saved=1'));
+      assert.deepEqual(await platiSe(bankou.odmena), prvni);
+
+      const jinak = noveCislo();
+      const zapsana = await vlastniFaktura({ number: jinak.cislo, supplier_number: '' });
+      assert.equal((await zapsatPlatbu(sql, { id: zapsana.odmena, dne: den(-1), duvod: 'Z jiného účtu', now: NOW })).ok, true);
+      await uloz(zapsana.id, await sCislem(zapsana.id, noveCislo().cislo));
+      assert.deepEqual(await platiSe(zapsana.odmena), jinak);
+
+      const stare = noveCislo();
+      const driv = await vyplacenoDriv('faktura', { number: stare.cislo, supplier_number: '' });
+      const predtim = await platiSe(driv.odmena);
+      await uloz(driv.id, await sCislem(driv.id, noveCislo().cislo));
+      assert.deepEqual(await platiSe(driv.odmena), predtim);
+
+      // Faktura z POHODY: v čísle má číslo POHODY, od dodavatele je zvlášť a to se úpravou nemění.
+      const jeji = noveCislo();
+      const zPohody = await vlastniFaktura({ supplier_number: jeji.cislo });
+      await uloz(zPohody.id, await sCislem(zPohody.id, noveCislo().cislo));
+      assert.deepEqual(await platiSe(zPohody.odmena), jeji);
+      // Import přepsal číslo přiřazené faktury číslem POHODY a číslo od dodavatele neznal: ani jeho oprava se odměny netýká.
+      const prepsana = noveCislo();
+      const poImportu = await vlastniFaktura({ number: prepsana.cislo, supplier_number: '' });
+      await sql`UPDATE accounting_invoices SET number = ${noveCislo().vs} WHERE id = ${poImportu.id}`;
+      await uloz(poImportu.id, await sCislem(poImportu.id, noveCislo().cislo));
+      assert.deepEqual(await platiSe(poImportu.odmena), prepsana);
+    });
+
     test('faktura s DPH: do nákladů je celá, uložení detailu beze změny ji nechá být', async () => {
       const { id } = await vlastniFaktura({ amount: 661.16, vat_amount: 138.84, total_amount: 800, supplier_dic: 'CZ27082440' });
       const pred = await radek(id);
@@ -416,9 +504,9 @@ describe('doklad k odměně v účetnictví', { skip: PRESKOCIT }, () => {
         assert.ok(html.includes(`<div class="hlaska hlaska-info">${PRIRAZENY}</div>`));
         assert.ok(!html.includes('/smazat"') && !html.includes('value="Storno"'));
       }
-      assert.equal(kam(await stav(driv.id, 'Zaplacena')), await adresa(driv.id, ''));
+      assert.equal(kam(await stav(driv.id, 'Nezaplacena')), await adresa(driv.id, ''));
       assert.equal(kam(await stav(uctenka.id, 'Zaúčtována')), await adresa(uctenka.id, ''));
-      assert.deepEqual([(await radek(driv.id)).status, (await radek(uctenka.id)).status], ['Zaplacena', 'Zaúčtována']);
+      assert.deepEqual([(await radek(driv.id)).status, (await radek(uctenka.id)).status], ['Nezaplacena', 'Zaúčtována']);
 
       // Po odpojení v Odměnách je z něj zase obyčejný doklad.
       for (const { id, odmena } of [vlastni, driv, uctenka]) {
@@ -510,6 +598,7 @@ describe('doklad k odměně v účetnictví', { skip: PRESKOCIT }, () => {
   describe('soubory odjinud a projekty', () => {
     const klicDisku = process.env.GOOGLE_SERVICE_ACCOUNT_JSON;
     const skutecnyFetch = globalThis.fetch;
+    const zalozene = [];
     before(() => {
       const { privateKey } = generateKeyPairSync('rsa', {
         modulusLength: 2048, publicKeyEncoding: { type: 'spki', format: 'pem' }, privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
@@ -520,6 +609,7 @@ describe('doklad k odměně v účetnictví', { skip: PRESKOCIT }, () => {
       if (klicDisku === undefined) delete process.env.GOOGLE_SERVICE_ACCOUNT_JSON; else process.env.GOOGLE_SERVICE_ACCOUNT_JSON = klicDisku;
       await sql`DELETE FROM gdrive_soubory WHERE file_id LIKE ${`odm-${od.r}-%`}`;
       await sql`DELETE FROM email_doklady WHERE predmet = ${`Odměny ${od.r}`}`;
+      await sql`DELETE FROM accounting_invoices WHERE id = ANY(${zalozene})`;
     });
 
     /** Soubor z Disku naoko: `vytezeno` = co se z něj přečetlo, podle toho se páruje. Vrací výsledek importu a soubory, které přibyly. */
@@ -547,8 +637,8 @@ describe('doklad k odměně v účetnictví', { skip: PRESKOCIT }, () => {
         INSERT INTO email_doklady (uidvalidity, uid, cast_zpravy, predmet, nazev, mime, stav)
         VALUES (1, ${Math.floor(Math.random() * 1e9)}, '2', ${`Odměny ${od.r}`}, 'faktura.pdf', 'application/pdf', 'cekajici') RETURNING *`;
       const stavPrilohy = await zpracujPrilohu(sql, null, r, Buffer.from(pdf(obsah)), { extract: async () => ({ druh: 'faktura', ...vytezeno }), dodavatel: async () => null });
-      const [po] = await sql`SELECT invoice_id FROM email_doklady WHERE id = ${r.id}`;
-      return { stav: stavPrilohy, invoiceId: po.invoice_id, pribylo: await pribylo(pred, pdf(obsah)) };
+      const [po] = await sql`SELECT invoice_id, duvod FROM email_doklady WHERE id = ${r.id}`;
+      return { stav: stavPrilohy, invoiceId: po.invoice_id, duvod: po.duvod, pribylo: await pribylo(pred, pdf(obsah)) };
     }
     /** Ostatní zkušební faktury mají stejné IČO, den i částku: tahle dostane den jen pro sebe, jinak by se našla jiná. */
     let kolikaty = 0;
@@ -572,7 +662,7 @@ describe('doklad k odměně v účetnictví', { skip: PRESKOCIT }, () => {
           assert.deepEqual([disk.vysledek, disk.invoiceId, disk.pribylo], ['merged', id, []]);
           assert.equal((await sql`SELECT stav, invoice_id FROM gdrive_soubory WHERE file_id = ${disk.soubor}`)[0].invoice_id, id);
           const posta = await zeSchranky(data, `${id} ${poradi}`);
-          assert.deepEqual(posta, { stav: 'v_systemu', invoiceId: id, pribylo: [] });
+          assert.deepEqual(posta, { stav: 'v_systemu', invoiceId: id, duvod: '', pribylo: [] });
         }
         assert.deepEqual(await zmeneno(id, pred), {});
       }
@@ -588,6 +678,84 @@ describe('doklad k odměně v účetnictví', { skip: PRESKOCIT }, () => {
         assert.equal(nove.length, 1, odkud);
         const { gdrive_file_id: _, attachment_mime: __, attachment_size: ___, ...jine } = await zmeneno(id, pred);
         assert.deepEqual(jine, { attachment_path: nove[0] }, odkud);
+      }
+    });
+
+    test('kopie Dokladu o odměně z Disku ani ze schránky fakturu nezaloží, platného ani zrušeného', async () => {
+      const { id, odmena } = await dokladOOdmene();
+      const { cislo } = await od.odmena(odmena);
+      const pred = await radek(id);
+      const kopie = (number) => ({ number, supplier: pred.vendor, supplier_ico: null, amount: 800, vat_amount: 0, total_amount: 800, currency: 'CZK', issue_date: pred.receipt_date });
+      const zapisy = [cislo, cislo.toLowerCase().replace('-', ' ')];
+      const faktury = () => sql`SELECT id FROM accounting_invoices WHERE number = ANY(${zapisy})`;
+      for (const platny of [true, false]) {
+        if (!platny) assert.equal((await zrusitOdmenu(sql, { id: odmena, duvod: 'Špatná částka', now: NOW, posli: async () => ({ id: 'naoko' }) })).ok, true);
+        for (const number of zapisy) {
+          await assert.rejects(zDisku(id, kopie(number)), { message: `Doklad ${number} už v systému je: je to účtenka u odměny pletařky.` });
+          assert.deepEqual(await zeSchranky(kopie(number), `${number} ${platny}`), {
+            stav: 'v_systemu', invoiceId: null, duvod: `Doklad ${number} je v účtenkách u odměny pletařky.`, pribylo: [],
+          });
+        }
+      }
+      assert.deepEqual([...await faktury()], []);
+      // Podobné číslo naším dokladem není.
+      const jina = await zDisku(id, kopie(`${cislo}1`));
+      zalozene.push(jina.invoiceId);
+      soubory.push(...jina.pribylo);
+      assert.equal(jina.vysledek, 'imported');
+    });
+
+    /** Připojí se doklad s číslem `prislo` k faktuře `id`, nebo se založí nový? Datum, částku i dodavatele má stejné. */
+    async function pripojiSe(odkud, id, prislo) {
+      const data = vytezeno(await radek(id), { number: prislo });
+      const { invoiceId, pribylo: nove } = odkud === 'disk' ? await zDisku(id, data) : await zeSchranky(data, `${id} ${prislo}`);
+      soubory.push(...nove);
+      if (invoiceId === id) return true;
+      zalozene.push(invoiceId);
+      const nova = await radek(invoiceId);
+      assert.deepEqual([nova.number, nova.total_amount, nova.status], [prislo, 800, 'Nezaplacena']);
+      return false;
+    }
+    /** IČO, které nikdo jiný nemá, ať pletařky, nebo dodavatele, který pletařkou není. */
+    async function noveIco(pletarka) {
+      const ico = String(randomInt(1e7, 9e7));
+      if (pletarka) await od.pletarka(shop, { profil: { ico } });
+      return ico;
+    }
+    const fakturaZe = async (ico, sloupce) => {
+      const { id } = await od.faktura({ supplier_ico: ico, supplier_number: '', ...sloupce });
+      await vlastniDen(id);
+      return id;
+    };
+
+    test('faktura pletařky s jiným číslem se založí, i když je ze stejného dne a na stejnou částku', async () => {
+      for (const odkud of ['disk', 'schranka']) {
+        const ico = await noveIco(true);
+        const rucni = await fakturaZe(ico, { number: '2027-0801' });
+        assert.equal(await pripojiSe(odkud, rucni, '2027-0802'), false, `${odkud}: ručně zapsaná`);
+        const zPohody = await fakturaZe(ico, { number: '271100001', supplier_number: '2027-0811', pohoda_v_evidenci: true });
+        assert.equal(await pripojiSe(odkud, zPohody, '2027-0812'), false, `${odkud}: z POHODY s číslem pletařky`);
+        // Zrušené vyúčtování neplatí: její vlastní faktura za tutéž práci je nový doklad.
+        const { id, odmena } = await vyuctovani();
+        await vlastniDen(id);
+        assert.equal((await zrusitOdmenu(sql, { id: odmena, duvod: 'Pošle vlastní fakturu', now: NOW, posli: async () => ({ id: 'naoko' }) })).ok, true);
+        assert.equal(await pripojiSe(odkud, id, '2027-0821'), false, `${odkud}: zrušené vyúčtování`);
+      }
+    });
+
+    test('stejné nebo neznámé číslo se u pletařky připojí jako dřív a u ostatních dodavatelů jakékoli', async () => {
+      for (const odkud of ['disk', 'schranka']) {
+        const [pletarky, obycejne] = [await noveIco(true), await noveIco(false)];
+        for (const [popis, ico, sloupce, prislo] of [
+          ['jinak zapsané číslo', pletarky, { number: '2027-0801' }, 'FV20270801'],
+          ['jinak zapsané číslo od dodavatele', pletarky, { number: '271100002', supplier_number: '2027-0811', pohoda_v_evidenci: true }, '2027/0811'],
+          ['v POHODĚ číslo pletařky není', pletarky, { number: '271100003', pohoda_v_evidenci: true }, '2027-0831'],
+          ['doklad je bez čísla', pletarky, { number: '2027-0841' }, 'bez čísla'],
+          ['faktura je bez čísla', pletarky, { number: 'bez čísla' }, '2027-0851'],
+          ['obyčejný dodavatel', obycejne, { number: '2027-0801' }, '2027-0802'],
+        ]) {
+          assert.equal(await pripojiSe(odkud, await fakturaZe(ico, sloupce), prislo), true, `${odkud}: ${popis}`);
+        }
       }
     });
 
@@ -732,6 +900,20 @@ describe('doklad k odměně v účetnictví', { skip: PRESKOCIT }, () => {
         assert.deepEqual(Object.keys(jine).filter((k) => !['shop_id', 'amount', 'vat_amount'].includes(k)), [], 'jen co zapsalo přiřazení');
         assert.equal((await radek(id)).total_amount, 800);
       }
+    });
+
+    test('oprava čísla, která čekala na přiřazení faktury, dojde i do odměny', async () => {
+      const [prvni, druhe] = [noveCislo(), noveCislo()];
+      const x = await od.zakazka(shop, { profil: { ico: ICO }, udaje: { narozeni: null } });
+      const { id } = await od.faktura({ number: prvni.cislo, supplier_number: '' });
+      const telo = await sCislem(id, druhe.cislo, { amount: '800', vat_amount: '0', total_amount: '800', currency: 'CZK' });
+      const res = await behemZapisu(async (tx) => {
+        const v = await priraditFakturu(tx, { osloveniId: x.o, invoiceId: id, now: NOW });
+        assert.deepEqual([v.ok, v.cislo], [true, prvni.cislo]);
+      }, () => uloz(id, telo));
+      assert.equal(kam(res), await adresa(id, '?saved=1'));
+      const [{ id: odmena }] = await od.odmeny(x);
+      assert.deepEqual([(await radek(id)).number, await platiSe(odmena)], [druhe.cislo, druhe]);
     });
 
     test('odpojení a storno: jakmile doklad u odměny není, jde to', async () => {

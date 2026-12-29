@@ -209,7 +209,7 @@
         <div style="background:var(--danger-bg);color:var(--danger);border:1px dashed var(--danger);border-radius:var(--radius-md);padding:14px;font-size:13px;margin-bottom:12px;">
           <strong>Doklad chybí.</strong>
           Záznam odkazuje na soubor <code><%= invoice.attachment_path %></code>, který na serveru není.
-          <% if (!nasDoklad) { %>Nahrajte jej prosím znovu níže.<% } %>
+          <%= nasDoklad ? 'PDF jde vytvořit znovu v Účetnictví → Odměny pletařkám.' : 'Nahrajte jej prosím znovu níže.' %>
         </div>
         <% if (!nasDoklad) { %>
         <form method="post" action="/ucetnictvi/prijate-faktury/<%= invoice.id %>/priloha" enctype="multipart/form-data">

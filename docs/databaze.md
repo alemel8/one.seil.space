@@ -1364,7 +1364,7 @@ historie, adresy stránky ani do chybové hlášky. Zápis zamyká profil jen
 | `pletarka_id` | TEXT PK → pletarky (CASCADE) | |
 | `jmeno` | TEXT | Jméno na doklad |
 | `ulice`, `mesto`, `psc` | TEXT | Bez IČO bydliště, s IČO sídlo; `psc` = pět číslic bez mezery |
-| `narozeni` | DATE | Datum narození na Doklad o odměně; s IČO se neukládá |
+| `narozeni` | DATE | Datum narození na Doklad o odměně; s IČO se neukládá a s uložením IČO do profilu se smaže (`ulozPletarku()`) |
 | `ucet` | TEXT | Český účet v jednom tvaru bez zbytečných nul, třeba `19-2000145399/0800` (`src/cislo-uctu.js`) |
 | `iban` | TEXT | Týž účet jako IBAN bez mezer, pro QR platbu |
 | `vyuctovani_at` | TIMESTAMPTZ | Od kdy za ni SEIL vystavuje vyúčtování. NULL = souhlas neplatí, bez ohledu na ostatní sloupce |
@@ -1393,13 +1393,13 @@ místo, `vyplacenoSql()`. Stav Zaplacena ani den úhrady z POHODY platba nejsou.
 | `poptavka_cislo`, `nazev` | TEXT | Číslo poptávky a co uplést |
 | `stav` | TEXT | `schvalena`, `storno` (zrušená, zakázka může dostat novou), `neni` (pletařka za zakázku nic nedostane); CHECK |
 | `druh` | TEXT | `doklad` (Doklad o odměně), `vyuctovani`, `faktura` (její vlastní), `drive` (zaplacená mimo Peněženku); NULL jen u řádku, který vznikl jako `neni` (CHECK) |
-| `cislo`, `vs` | TEXT | Číslo dokladu a variabilní symbol. Číst odsud, číslo faktury import z POHODY přepisuje |
+| `cislo`, `vs` | TEXT | Číslo dokladu a variabilní symbol: číslice čísla, u Dokladu o odměně před nimi 99. Číst odsud, číslo faktury import z POHODY přepisuje. U vlastní faktury se s jejím opraveným číslem změní, dokud není zaplacená (`upravitFakturu()`) |
 | `castka`, `k_vyplate` | NUMERIC(12,2) | Odměna bez DPH a kolik přijde na účet, u plátce DPH i s daní; CHECK: ne záporné |
 | `duvod` | TEXT | Proč jiná částka nebo nic. Jen pro obsluhu, do e-shopu nikdy |
 | `predmet` | TEXT | Za co odměna je, jak stojí na dokladu |
 | `predano` | DATE | Den předání kusu dopravci, bez něj den převzetí zákazníkem |
 | `vystaveno`, `splatnost` | DATE | |
-| `prijemce` | JSONB | Snímek příjemce v den schválení, vždycky aspoň `jmeno`; pozdější změna údajů ho nemění |
+| `prijemce` | JSONB | Snímek příjemce v den schválení, vždycky aspoň `jmeno`; pozdější změna údajů ho nemění. U dokladů, které vystavuje systém, i `smlouva`: den závazného potvrzení (`potvrzena`), bez něj den, kdy zakázku dostala (`dohodnuto`) |
 | `receipt_id` | INT → receipts (RESTRICT) | Účtenka s nákladem odměny (klíč v migraci 115) |
 | `invoice_id` | TEXT → accounting_invoices (RESTRICT) | Přijatá faktura s nákladem odměny (klíč v migraci 116) |
 | `vyplaceno_dne`, `vyplaceno_duvod` | DATE, TEXT | Den platby, kterou s dokladem spárovat nejde, a proč; u `drive` den vždycky |
@@ -1414,7 +1414,8 @@ Indexy: UNIQUE `(osloveni_id)` mimo `storno` = nejvýš jedna platná odměna na
 zakázku; UNIQUE `(cislo)` u dokladů, které vystavuje systém (`doklad`,
 `vyuctovani`); UNIQUE `(receipt_id)` a `(invoice_id)` mimo `storno` a `drive` =
 jeden doklad patří jedné odměně, jen doklad z doby před Peněženkou smí nést víc
-zakázek; `(contact_id, shop_id)`, `(poptavka_id)`.
+zakázek; `(receipt_id)` a `(invoice_id)` i se zrušenými, podle nich se pozná, že
+doklad k odměně patří; `(contact_id, shop_id)`, `(poptavka_id)`.
 
 ### `pletarky_airtable`
 ID záznamů z Airtable, které převzal import pletařek 7. 12. 2026 (migrace 065),

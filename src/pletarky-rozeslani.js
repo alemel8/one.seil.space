@@ -146,10 +146,13 @@ const podminkyPletarky = (sql, dnes) => sql`
 
 /**
  * Smí uzavřené oslovení (alias o) dostat zadání znovu? Zrušené, a když není
- * vybraná jiná, i nevybrané. Se závazným potvrzením nebo s důvodem výměny
- * nikdy. Jediné místo s tou podmínkou: seznam, kontrola pod zámkem i UPDATE.
+ * vybraná jiná, i nevybrané. Se závazným potvrzením, s důvodem výměny, s kusem,
+ * který už předala, a s odměnou nikdy. Jediné místo s tou podmínkou: seznam,
+ * kontrola pod zámkem i UPDATE.
  */
 const zadaniZnovuSql = (sql) => sql`(o.potvrzeno_at IS NULL AND o.duvod_zruseni = ''
+  AND o.predano_at IS NULL AND o.doruceno_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM pletarky_odmeny odm WHERE odm.osloveni_id = o.id AND odm.stav <> 'storno')
   AND (o.stav = 'zrusena' OR (o.stav = 'nevybrana' AND NOT ${jinaVybranaSql(sql)})))`;
 
 /**

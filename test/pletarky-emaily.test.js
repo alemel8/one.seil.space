@@ -292,6 +292,7 @@ describe('výměna, vrácení a zrušení', () => {
   const NEPRACUJTE = 'Prosíme, dál na ní nepracujte.';
   const CAST = 'Zaplatíme vám část odměny podle toho, jakou část kusu máte hotovou, za dokončený kus celou. Pošlete nám prosím fotku v odpovědi na tento e-mail.';
   const PRIZE = 'Přízi a rozpracovaný kus nám prosím pošlete zpět na naše náklady. Odpovězte na tento e-mail a domluvíme se, jak.';
+  const KUS = 'Kus a zbytek příze nám prosím pošlete na naše náklady. Odpovězte na tento e-mail a domluvíme se, jak.';
   const ODMENY = /odměn/i;
 
   test('zrušení po potvrzení: část odměny, příze jen když odešla; s číslem zásilky celá a kus k nám; po předání jen celá', () => {
@@ -309,6 +310,28 @@ describe('výměna, vrácení a zrušení', () => {
     }
     // Závazné potvrzení má, i když e-shop podmínky mezitím vypnul.
     assert.ok(text('zrusena', { potvrzeno: true }).includes(CAST));
+  });
+
+  test('zrušení a výměna, když má upleteno: celá odměna a hotový kus k nám, fotku ani rozpracovaný kus nechceme', () => {
+    const zruseni = text('zrusena', { ...OBE, potvrzeno: true, prize: true, upleteno: true });
+    vPoradi(zruseni, ['kterou jsme vám zadali, byla zrušena.', `Odměnu vám zaplatíme celou. ${KUS}`]);
+    const vymena = (duvod, data = {}) => text('vymenena', { ...OBE, podminkyOdkaz: SNIMEK.podminkyOdkaz, duvod, potvrzeno: true, prize: true, upleteno: true, ...data });
+    for (const duvod of ['chyba', 'neozyva']) vPoradi(vymena(duvod), ['rušíme.', 'Odměnu vám zaplatíme celou.', KUS]);
+    vPoradi(vymena('vratila'), ['Odměna za hotovou část platí tak, jak jsme se domluvili.', KUS]);
+    const odstoupeni = vymena('neozyva', { poLhute: true });
+    vPoradi(odstoupeni, ['od smlouvy odstupujeme', KUS]);
+    assert.ok(!ODMENY.test(odstoupeni), 'po odstoupení se odměna neslibuje ani za hotový kus');
+    for (const t of [zruseni, vymena('chyba'), vymena('vratila'), odstoupeni]) assert.ok(!/část odměny|fotku|rozpracovan/.test(t), t);
+    // Číslo zásilky už má: ať kus zákazníkovi neposílá.
+    assert.ok(text('zrusena', { ...OBE, potvrzeno: true, prize: true, upleteno: true, kod: true }).includes('Kus zákazníkovi už neposílejte, pošlete ho na naše náklady nám.'));
+  });
+
+  test('zrušení, když už je o odměně rozhodnuto: nic dalšího neslibuje ani nechce', () => {
+    for (const data of [{ predano: true }, { predano: true, kod: true, prize: true }, { prize: true }, { upleteno: true }]) {
+      const t = text('zrusena', { ...OBE, potvrzeno: true, maOdmenu: true, ...data });
+      vPoradi(t, ['zakázka POP26-0042 (Svetr <s límcem>), kterou jsme vám zadali, byla zrušena.', 'Na domluvě o odměně se tím nic nemění.', 'Omlouváme se za komplikace']);
+      assert.ok(!/zaplatíme|fotku|příz|pošlete|nepracujte/i.test(t), t);
+    }
   });
 
   test('zrušení bez potvrzení: dnešní text bez rodu, o odměně nic', () => {
@@ -390,10 +413,13 @@ describe('každý e-mail', () => {
     ...stavy.map((s, i) => [`výběr ${i + 1}`, rozhodnuti('vybrana', { ...OBE, ...s })]),
     ...['nevybrana', 'neaktualni', 'omylem', 'volna', 'pokracuje', 'zrusena'].map((druh) => [druh, rozhodnuti(druh, OBE)]),
     ['volná bez účtu', rozhodnuti('volna')], ['volná bez nabídky', rozhodnuti('volna', { ...OBE, nabidla: false })],
-    ...[{}, { prize: true }, { kod: true }, { predano: true }].map((s, i) => [`zrušení ${i + 1}`, rozhodnuti('zrusena', { ...OBE, potvrzeno: true, ...s })]),
+    ...[{}, { prize: true }, { kod: true }, { predano: true }, { upleteno: true }, { predano: true, maOdmenu: true }].map((s, i) => [
+      `zrušení ${i + 1}`, rozhodnuti('zrusena', { ...OBE, potvrzeno: true, ...s }),
+    ]),
     ...['vratila', 'neozyva', 'dohoda', 'chyba', 'vzala-zpet'].flatMap((duvod) => [[true, true], [true, false], [false, false]].map(([potvrzeno, poLhute]) => [
       `výměna ${duvod} ${potvrzeno} ${poLhute}`, rozhodnuti('vymenena', { ...OBE, duvod, potvrzeno, poLhute, prize: true }),
     ])),
+    ['výměna s hotovým kusem', rozhodnuti('vymenena', { ...OBE, duvod: 'chyba', potvrzeno: true, upleteno: true })],
     ['potvrzení', potvrzeni()], ['potvrzení bez účtu', potvrzeni({ odkaz: '', pletarkaPlatceDph: true })],
     ...['souhlas', 'platnost'].flatMap((duvod) => ['', `${ODKAZ}/17`].map((odkaz) => [`zbývá ${duvod}`, emailZbyva({ ...ZPRAVA_ZBYVA, duvod, odkaz, bezIco: true })])),
     ['změna', emailZmenyZakazky({ brand: ZNACKA, zadani: ZADANI, cena: 1500, termin: '2027-02-20', odkaz: ODKAZ, osloveniId: 17 })],

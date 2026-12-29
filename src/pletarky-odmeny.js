@@ -273,7 +273,9 @@ async function podZamkemZakazky(sql, osloveniId, prace) {
  *   zaplaceno  – den platby (vyplacenoSql()), nebo null;
  *   vBance     – doklad má pohyb v bance;
  *   bezi       – doklad se právě dokončuje (zábor z dokoncitDoklad());
- *   maPoptavku – poptávka ještě existuje, je kam zapsat událost.
+ *   maPoptavku – poptávka ještě existuje, je kam zapsat událost;
+ *   bezRegistrace – zakázka pletařky už není, nebo z jejího profilu zbyl jen
+ *                záznam: nový doklad k ní vystavit nejde.
  */
 async function podZamkemOdmeny(sql, id, prace) {
   const oid = ciselneId(id);
@@ -281,8 +283,8 @@ async function podZamkemOdmeny(sql, id, prace) {
   if (!o) return { chyba: 'nenalezeno' };
   return sql.begin(async (tx) => {
     const poptavka = await zamkniPoptavku(tx, o.poptavka_id);
-    await tx`SELECT 1 FROM pletarky WHERE id = ${o.pletarka_id} FOR SHARE`;
-    await tx`SELECT 1 FROM poptavky_pletarky WHERE id = ${o.osloveni_id} FOR UPDATE`;
+    const [profil] = await tx`SELECT profil_smazan_at FROM pletarky WHERE id = ${o.pletarka_id} FOR SHARE`;
+    const [osloveni] = await tx`SELECT 1 FROM poptavky_pletarky WHERE id = ${o.osloveni_id} FOR UPDATE`;
     const [vazba] = await tx`SELECT receipt_id, invoice_id FROM pletarky_odmeny WHERE id = ${oid} FOR UPDATE`;
     const [uctenka] = await tx`SELECT bank_tx_id AS pohyb FROM receipts WHERE id = ${vazba.receipt_id} FOR UPDATE`;
     const [faktura] = await tx`SELECT bank_transaction_id AS pohyb FROM accounting_invoices WHERE id = ${vazba.invoice_id} FOR UPDATE`;
@@ -295,7 +297,9 @@ async function podZamkemOdmeny(sql, id, prace) {
              (odm.odeslano_at IS NULL AND odm.chyba = '' AND odm.pokus_at > NOW() - ${ZABOR_PLATI}::interval) IS TRUE AS bezi
         FROM pletarky_odmeny odm WHERE odm.id = ${oid}
     `;
-    return prace(tx, { ...odm, maPoptavku: poptavka !== null, vBance: (uctenka ?? faktura)?.pohyb != null });
+    return prace(tx, {
+      ...odm, maPoptavku: poptavka !== null, bezRegistrace: !osloveni || profil.profil_smazan_at !== null, vBance: (uctenka ?? faktura)?.pohyb != null,
+    });
   });
 }
 
@@ -305,7 +309,7 @@ const zapisKOdmene = (tx, r, odmenaId, textUdalosti, krok, uzivatelId) => zapisU
 
 // ── Pravidla ───────────────────────────────────────────────────
 
-/** Splatnost po zrušené zakázce, ze které pletařka nic nepředala (dnů od schválení). */
+/** Splatnost po zrušené zakázce, ze které zákazník kus nepřevzal (dnů od schválení). */
 const SPLATNOST_PO_ZRUSENI_DNU = 14;
 /** Nejdelší důvod a nejdelší „Nesedí to“ (znaky). */
 const MAX_DUVOD = 500;
@@ -314,9 +318,16 @@ export const MAX_NESOUHLAS = 1000;
 /** Den předání kusu na doklad (YYYY-MM-DD): dopravci, bez něj den, kdy ho převzal zákazník. Null = nepředaný. */
 const denPredani = (z) => prazskeDatum(z.predano_at) ?? prazskeDatum(kdyPrevzal(z));
 
-/** Do kdy zaplatit odměnu schválenou dnes. Když lhůta uplynula, dnes. */
+/**
+ * Do kdy zaplatit odměnu schválenou dnes. Když lhůta uplynula, dnes. Po zrušení
+ * zakázky už převzetí kusu nikdo nesleduje a lhůta od něj by nezačala. Dokud ho
+ * zákazník nepřevzal, platí proto, co je dřív: lhůta od předání, nebo
+ * SPLATNOST_PO_ZRUSENI_DNU dnů od schválení.
+ */
 function splatnostSchvalene(z, dnes) {
-  const lhuta = splatnostOdmeny(z) ?? pridejDny(dnes, SPLATNOST_PO_ZRUSENI_DNU);
+  const odSchvaleni = pridejDny(dnes, SPLATNOST_PO_ZRUSENI_DNU);
+  let lhuta = splatnostOdmeny(z) ?? odSchvaleni;
+  if (z.stav === 'zrusena' && !kdyPrevzal(z) && odSchvaleni < lhuta) lhuta = odSchvaleni;
   return lhuta < dnes ? dnes : lhuta;
 }
 
@@ -327,7 +338,8 @@ function splatnostSchvalene(z, dnes) {
  *   cena       – domluvená cena bez DPH, nebo null;
  *   kVyplate   – kolik přijde na účet, jen u 'cela': u části se částka teprve domluví;
  *   splatnost  – do kdy zaplatit, i když už lhůta uplynula. Null u zrušené bez
- *                předání, tam ji určí až den schválení;
+ *                předání, tam ji určí až den schválení. Zrušená s předaným kusem
+ *                může mít na dokladu dřívější (splatnostSchvalene());
  *   schvalitOd – od kterého dne to jde, null = není zapsané předání;
  *   chybi      – co ještě brání: 'jmeno', 'adresa', 'narozeni', 'ucet' (údaje),
  *                'faktura' (pošle ji sama), 'predani'.
@@ -411,6 +423,8 @@ const PREKAZKY_ODMEN = Object.freeze({
   mena: 'Doklad není v korunách.',
   storno: 'Doklad je stornovaný.',
   uhrazena: 'Faktura už je zaplacená. Zapište ji přes Už vyplaceno.',
+  'jina-platba': 'Faktura má v Bance přiřazenou platbu, která nesedí s její částkou. Když k ní nepatří, zrušte tam párování. Když už je faktura zaplacená celá, zapište ji přes Už vyplaceno.',
+  neuhrazena: 'Faktura je nezaplacená. Jestli už peníze odešly, přiřaďte k ní platbu v Bance, nebo ji označte jako zaplacenou. Jestli ne, použijte Přiřadit fakturu.',
   nesedi: 'Faktura s odměnou nesedí. Jestli patří k téhle zakázce, potvrďte to a napište důvod.',
   'doklad-obsazeny': 'Doklad už patří k jiné odměně.',
   'nad-doklad': 'Na dokladu už tolik nezbývá. Zkontrolujte částku.',
@@ -427,12 +441,13 @@ const PREKAZKY_ODMEN = Object.freeze({
 /**
  * Zakázky, za které pletařce patří odměna a ještě ji nemají: řádky
  * keSchvaleniRadek(). I u hotových, zrušených a vyměněných, dokud se u nich
- * nerozhodne.
+ * nerozhodne. Dotaz jen vynechá, kdo nárok mít nemůže; pravidlo je celé
+ * v narokNaOdmenu().
  */
 export async function keSchvaleni(sql) {
   const osloveni = await sql`
     SELECT o.id FROM poptavky_pletarky o
-     WHERE (o.stav = 'vybrana' OR (o.stav = 'zrusena' AND (o.potvrzeno_at IS NOT NULL OR o.predano_at IS NOT NULL)))
+     WHERE o.stav IN ('vybrana', 'zrusena')
        AND NOT EXISTS (SELECT 1 FROM pletarky_odmeny odm WHERE odm.osloveni_id = o.id AND odm.stav <> 'storno')
      ORDER BY o.id
   `;
@@ -607,6 +622,20 @@ const snimekPrijemce = (z, udaje, { druh, jmeno, zivnost = null }) => ({
   ujednano: druh === 'vyuctovani' ? { kdy: udaje.vyuctovani_at, zneni: udaje.vyuctovani_zneni } : null,
 });
 
+/** Čím se zakázka řídí, do snímku pro náš doklad: den závazného potvrzení, bez něj den, kdy ji pletařka dostala, nebo null. */
+async function smlouvaNaDoklad(tx, osloveniId) {
+  const [o] = await tx`
+    SELECT o.stav, o.potvrzeno_at, o.rozhodnuto_at,
+           (SELECT MAX(u.created_at) FROM poptavky_udalosti u
+             WHERE u.poptavka_id = o.poptavka_id AND u.detail->>'akce' = 'vyber' AND u.detail->'pletarka_ids'->>0 = o.pletarka_id) AS vybrana_at
+      FROM poptavky_pletarky o WHERE o.id = ${osloveniId}
+  `;
+  if (o.potvrzeno_at) return { potvrzena: prazskeDatum(o.potvrzeno_at) };
+  // U zrušené je rozhodnuto_at den zrušení, kdy zakázku dostala, ví jen historie.
+  const dohodnuto = o.stav === 'vybrana' ? o.rozhodnuto_at : o.vybrana_at;
+  return dohodnuto ? { dohodnuto: prazskeDatum(dohodnuto) } : null;
+}
+
 /** Jméno do snímku: z údajů k výplatě, bez nich z účtu na webu. Po smazání profilu už jinde není. */
 const jmenoPrijemce = async (tx, z, udaje) => udaje.jmeno || jmenoPletarky(tx, z.pletarka_id);
 
@@ -635,6 +664,12 @@ async function cisloDokladu(tx, den) {
     if (!obsazene) return cislo;
   }
 }
+
+/**
+ * Variabilní symbol Dokladu o odměně: 99 a číslice jeho čísla. Samotné číslice
+ * (rok a pořadí) mívá i faktura někoho jiného a banka by platbu připsala jí.
+ */
+const symbolDokladu = (cislo) => `99${klicVs(cislo)}`;
 
 /**
  * Další číslo vyúčtování z vlastní řady pletařky: rok, její číslo v řadě
@@ -689,10 +724,11 @@ async function zalozFakturu(tx, z, { cislo, den, castka, splatnost, prijemce, na
  * a e-mail doplní volající hned potom přes dokoncitDoklad().
  *
  * castka = celé Kč bez DPH. Jiná než domluvená cena, část odměny a zakázka bez
- * domluvené ceny chtějí důvod. `druh` a `zmeneno` jsou to, co obsluze ukázala
- * stránka (podkladySchvaleni()): když se mezitím změnily, nezapíše se nic
- * a stránka se ukáže znovu. U vyúčtování se napřed zeptá ARES, `ares` jsou
- * volby pro něj (fetchImpl).
+ * domluvené ceny chtějí důvod. `druh`, `zmeneno` a `ico` jsou to, co obsluze
+ * ukázala stránka (podkladySchvaleni()): když se mezitím změnily, nezapíše se
+ * nic a stránka se ukáže znovu. `ico` ('' = pletařka ho nemá) se bez parametru
+ * neporovnává. U vyúčtování se napřed zeptá ARES, `ares` jsou volby pro něj
+ * (fetchImpl).
  *
  * Vrací { ok: true, id, publicId, cislo }, nebo { chyba: 'nenalezeno' }
  * | { chyba: 'neplatna-data', chyby: { castka: 'povinne' | 'neplatne' | 'mimo-rozsah',
@@ -704,7 +740,7 @@ async function zalozFakturu(tx, z, { cislo, den, castka, splatnost, prijemce, na
  * Větu k tomu dá procOdmenaNejde().
  */
 export async function schvalitOdmenu(sql, {
-  osloveniId, castka, duvod, druh, zmeneno, uzivatelId = null, now = new Date(), ares = {}, log = null,
+  osloveniId, castka, duvod, druh, zmeneno, ico, uzivatelId = null, now = new Date(), ares = {}, log = null,
 } = {}) {
   const dnes = prazskeDatum(now);
   const oid = ciselneId(osloveniId);
@@ -716,7 +752,7 @@ export async function schvalitOdmenu(sql, {
     const prekazka = prekazkaNove(z);
     if (prekazka) return prekazka;
     const r = keSchvaleniRadek(z);
-    if (z.doklad !== druh || z.doklad !== predem.doklad || z.ico !== predem.ico || (zmeneno || null) !== udaje.zmeneno) {
+    if (z.doklad !== druh || z.doklad !== predem.doklad || z.ico !== predem.ico || (ico ?? z.ico) !== z.ico || (zmeneno || null) !== udaje.zmeneno) {
       return { chyba: 'konflikt', duvod: 'zmeneno' };
     }
     if (druh === 'faktura') return { chyba: 'konflikt', duvod: 'faktura' };
@@ -730,11 +766,14 @@ export async function schvalitOdmenu(sql, {
 
     const nastaveni = await nastaveniPoptavek(tx, z.shop_id);
     const splatnost = splatnostSchvalene(z, dnes);
-    const prijemce = snimekPrijemce(z, udaje, { druh, jmeno: udaje.jmeno, zivnost: overeno?.zivnost });
+    const prijemce = {
+      ...snimekPrijemce(z, udaje, { druh, jmeno: udaje.jmeno, zivnost: overeno?.zivnost }), smlouva: await smlouvaNaDoklad(tx, z.osloveni_id),
+    };
     const cislo = druh === 'doklad' ? await cisloDokladu(tx, dnes) : await cisloVyuctovani(tx, z, udaje.rada, dnes);
+    const vs = druh === 'doklad' ? symbolDokladu(cislo) : klicVs(cislo);
     const doklad = { cislo, den: dnes, castka: cena.hodnota, jmeno: prijemce.jmeno, splatnost, prijemce, nastaveni };
     return zalozOdmenu(tx, z, {
-      stav: 'schvalena', druh, cislo, vs: klicVs(cislo), castka: cena.hodnota, k_vyplate: kVyplate(cena.hodnota, z), duvod: proc.hodnota,
+      stav: 'schvalena', druh, cislo, vs, castka: cena.hodnota, k_vyplate: kVyplate(cena.hodnota, z), duvod: proc.hodnota,
       predmet: predmetOdmeny(z, r.narok), vystaveno: dnes, splatnost, prijemce,
       ...await (druh === 'doklad' ? zalozUctenku : zalozFakturu)(tx, z, doklad),
     }, { udalost: `Odměna schválená, doklad ${cislo}`, krok: 'schvalena', uzivatelId, now });
@@ -767,8 +806,11 @@ async function zamkniDoklad(tx, { receiptId = null, invoiceId = null }) {
  * e-shop poptávky, nic jiného. E-mail neodchází.
  *
  * Když nesedí IČO nebo částka (u části odměny a zakázky bez domluvené ceny není
- * s čím ji porovnat), chce `potvrzeno: true` a důvod. `zmeneno` jako
- * u schvalitOdmenu(), bez něj se neporovnává.
+ * s čím ji porovnat), chce `potvrzeno: true`, důvod a co obsluha potvrzuje:
+ * `celkem` = částka faktury, jak ji ukázala stránka, a `rozdily` = kódy rozdílů
+ * z ní (pole, nebo jeden text). Jiná částka nebo další rozdíl jsou 'zmeneno'.
+ * Faktura, která sedí, z toho nepotřebuje nic. `zmeneno` jako u schvalitOdmenu(),
+ * bez něj se neporovnává.
  *
  * Vrací { ok: true, id, publicId, cislo }, nebo { chyba: 'nenalezeno' }
  * | { chyba: 'neplatna-data', chyby: { duvod } } | { chyba: 'konflikt', duvod }:
@@ -776,10 +818,12 @@ async function zamkniDoklad(tx, { receiptId = null, invoiceId = null }) {
  *     'brzy' (i se schvalitOd), 'neni-prijata', 'mena', 'storno',
  *     'faktura-obsazena' (i se zakazka = číslo té druhé),
  *     'uhrazena' (Zaplacená bez pohybu v bance patří do Už vyplaceno),
+ *     'jina-platba' (pohyb v bance je na jinou částku, měnu nebo opačným směrem),
  *     'nesedi' (i s rozdily: 'ico', 'castka').
  */
 export async function priraditFakturu(sql, {
-  osloveniId, invoiceId, potvrzeno = false, duvod, zmeneno, uzivatelId = null, now = new Date(), log = null,
+  osloveniId, invoiceId, potvrzeno = false, duvod, celkem: ukazanaCastka, rozdily: ukazaneRozdily, zmeneno,
+  uzivatelId = null, now = new Date(), log = null,
 } = {}) {
   const dnes = prazskeDatum(now);
   const vysledek = await podZamkemZakazky(sql, osloveniId, async (tx, z, udaje) => {
@@ -798,6 +842,13 @@ export async function priraditFakturu(sql, {
     const [jinde] = await tx`SELECT poptavka_cislo FROM pletarky_odmeny WHERE invoice_id = ${f.id} AND stav <> 'storno' ORDER BY id LIMIT 1`;
     if (jinde) return { chyba: 'konflikt', duvod: 'faktura-obsazena', zakazka: jinde.poptavka_cislo };
     if (f.status === 'Zaplacena' && f.pohyb === null) return { chyba: 'konflikt', duvod: 'uhrazena' };
+    // Totéž, co u odměny hlídá ruční párování (nesediSOdmenou()). Interní doklad platí celou fakturu, i když je pohyb za víc.
+    const [jina] = await tx`
+      SELECT 1 FROM accounting_bank_transactions t
+       WHERE t.id = ${f.pohyb} AND t.matched_interni_doklad_id IS NULL
+         AND NOT (t.type = 'debit' AND t.currency = 'CZK' AND t.amount = ${f.total_amount})
+    `;
+    if (jina) return { chyba: 'konflikt', duvod: 'jina-platba' };
     const [{ sedi_ico: sediIco }] = await tx`SELECT COALESCE(ico_klic(${f.ico}) = ico_klic(${z.ico}), FALSE) AS sedi_ico`;
     const celkem = halere(f.total_amount);
     const bezDph = celkem - halere(f.vat_amount);
@@ -805,6 +856,10 @@ export async function priraditFakturu(sql, {
     if (celkem <= 0 || bezDph < 0) return { chyba: 'konflikt', duvod: 'neni-prijata' };
     const rozdily = [...(sediIco ? [] : ['ico']), ...(r.kVyplate !== null && halere(r.kVyplate) === celkem ? [] : ['castka'])];
     if (rozdily.length && potvrzeno !== true) return { chyba: 'konflikt', duvod: 'nesedi', rozdily };
+    const ukazane = [].concat(ukazaneRozdily ?? []);
+    if (rozdily.length && (prectiHalere(ukazanaCastka).hodnota !== celkem || rozdily.some((kod) => !ukazane.includes(kod)))) {
+      return { chyba: 'konflikt', duvod: 'zmeneno' };
+    }
     const proc = prectiDuvod(duvod, { povinny: rozdily.length > 0 });
     if (proc.chyba) return { chyba: 'neplatna-data', chyby: { duvod: proc.chyba } };
 
@@ -821,9 +876,43 @@ export async function priraditFakturu(sql, {
 }
 
 /**
+ * Pustí úpravu přijaté faktury (`uprav(tx)`, faktura už je zamčená) a vrátí, co
+ * vrátila ona. Když se s ní změnilo číslo a faktura je přiřazená k nezaplacené
+ * odměně, dostane nové číslo i odměna a s ním symbol: podle nich se platí. Číslo,
+ * které fakturám přepsal import z POHODY, odměna nemá a nezmění se.
+ *
+ * Odměna se zamyká před fakturou jako všude. Tu, která k faktuře přibyla až během
+ * čekání na její zámek, najde další pokus.
+ */
+export async function upravitFakturu(sql, invoiceId, uprav) {
+  for (;;) {
+    const pokus = await sql.begin(async (tx) => {
+      const prirazena = (zamek) => tx`
+        SELECT id, cislo FROM pletarky_odmeny WHERE invoice_id = ${invoiceId} AND druh = 'faktura' AND stav = 'schvalena' ${zamek}`;
+      const cisloFaktury = async () => (await tx`
+        SELECT COALESCE(NULLIF(supplier_number, ''), number) AS cislo FROM accounting_invoices WHERE id = ${invoiceId} FOR UPDATE`)[0]?.cislo;
+
+      const [zamcena] = await prirazena(tx`FOR UPDATE`);
+      const pred = await cisloFaktury();
+      const [odm] = await prirazena(tx``);
+      if (odm?.id !== zamcena?.id) return null;
+      const vysledek = await uprav(tx);
+      const po = await cisloFaktury();
+      if (odm && odm.cislo === pred && po !== pred) {
+        await tx`UPDATE pletarky_odmeny odm SET cislo = ${po}, vs = ${klicVs(po)} WHERE odm.id = ${odm.id} AND ${vyplacenoSql(tx)} IS NULL`;
+      }
+      return { vysledek };
+    });
+    if (pokus) return pokus.vysledek;
+  }
+}
+
+/**
  * Zapíše odměnu, která už zaplacená je, hlavně z doby před Peněženkou. Jen
  * odkáže na účtenku (receiptId), nebo přijatou fakturu (invoiceId): žádný nový
  * náklad, doklad ani e-mail. Nevadí, co jinak brání schválení, nárok mít musí.
+ * Faktura musí být zaplacená, její stav se tady nemění: nezaplacená by dál
+ * svítila mezi závazky a někdo by ji mohl zaplatit podruhé.
  *
  * Jeden doklad smí nést víc zakázek. Částky jsou díl téhle: bez DPH a kolik
  * přišlo na účet, v Kč i s haléři, dohromady nejvýš celý doklad. Den platby je
@@ -833,7 +922,8 @@ export async function priraditFakturu(sql, {
  * Vrací { ok: true, id, publicId, cislo }, nebo { chyba: 'nenalezeno' }
  * | { chyba: 'neplatna-data', chyby: { castka, kVyplate, vyplacenoDne: 'povinne' | 'neplatne' } }
  * | { chyba: 'konflikt', duvod }: 'odmena' (i s odmena), 'narok', 'neni-prijata',
- *     'mena', 'storno', 'doklad-obsazeny' (je u odměny jiného druhu), 'nad-doklad'.
+ *     'mena', 'storno', 'doklad-obsazeny' (je u odměny jiného druhu),
+ *     'neuhrazena' (faktura není Zaplacená ani nemá pohyb v bance), 'nad-doklad'.
  */
 export async function uzVyplaceno(sql, {
   osloveniId, receiptId = null, invoiceId = null, castka, kVyplate: naUcet, vyplacenoDne, uzivatelId = null, now = new Date(), log = null,
@@ -847,6 +937,7 @@ export async function uzVyplaceno(sql, {
     const sloupec = invoiceId ? 'invoice_id' : 'receipt_id';
     const odmeny = await tx`SELECT druh, k_vyplate FROM pletarky_odmeny WHERE ${tx(sloupec)} = ${d.id} AND stav <> 'storno'`;
     if (odmeny.some((o) => o.druh !== 'drive')) return { chyba: 'konflikt', duvod: 'doklad-obsazeny' };
+    if (invoiceId && d.status !== 'Zaplacena' && d.pohyb === null) return { chyba: 'konflikt', duvod: 'neuhrazena' };
 
     const [pohyb] = await tx`SELECT transaction_date::text AS den FROM accounting_bank_transactions WHERE id = ${d.pohyb}`;
     const pole = {
@@ -926,8 +1017,8 @@ export async function zapsatPlatbu(sql, { id, dne, duvod, uzivatelId = null, now
 
 /**
  * Vezme zpátky den zapsaný přes zapsatPlatbu(), odměna je zase k výplatě. Faktura
- * je znovu nezaplacená, pokud k ní mezitím nepatří pohyb v bance. Odměnu
- * z Už vyplaceno takhle vrátit nejde, tu jde zrušit.
+ * je znovu nezaplacená. Když k ní mezitím patří pohyb v bance, platí ji dál ten
+ * a den úhrady je jeho. Odměnu z Už vyplaceno takhle vrátit nejde, tu jde zrušit.
  *
  * Vrací { ok: true, id, bezeZmeny } (den zapsaný není), nebo { chyba: 'nenalezeno' }
  * | { chyba: 'konflikt', duvod: 'stav' | 'drive' }.
@@ -940,6 +1031,10 @@ export async function vzitPlatbuZpet(sql, { id, uzivatelId = null, log = null } 
     await tx`UPDATE pletarky_odmeny SET vyplaceno_dne = NULL, vyplaceno_duvod = '' WHERE id = ${odm.id}`;
     if (odm.invoice_id && !odm.vBance) {
       await tx`UPDATE accounting_invoices SET status = 'Nezaplacena', paid_date = NULL, modified_at = NOW() WHERE id = ${odm.invoice_id}`;
+    } else if (odm.invoice_id) {
+      // Dál ji platí jen pohyb: den úhrady je jeho a zrušený interní doklad ji zase vrátí na Nezaplacenou.
+      await tx`UPDATE accounting_invoices SET paid_date = ${odm.zaplaceno}, modified_at = NOW() WHERE id = ${odm.invoice_id}`;
+      await tx`UPDATE interni_doklady_radky SET zaplatil = TRUE WHERE invoice_id = ${odm.invoice_id} AND platny`;
     }
     if (odm.maPoptavku) await zapisKOdmene(tx, odm, odm.id, `Zaplaceno jinak vzaté zpět, doklad ${odm.cislo}`, 'platba-zpet', uzivatelId);
     return { ok: true, id: Number(odm.id), bezeZmeny: false };
@@ -960,6 +1055,8 @@ const volnyPohybSql = (sql) => sql`
 
 /** Spáruje jeden pohyb s Dokladem o odměně. Vrací id odměny, nebo null (pohyb už volný není, nebo mu žádná neodpovídá). */
 async function sparujPohyb(tx, id) {
+  // Zamčený doklad počká na další stažení: na tomhle kroku stojí i potvrzení plateb a balíky obou e-shopů.
+  await tx`SET LOCAL lock_timeout = '2s'`;
   const [t] = await tx`
     SELECT t.id, t.amount, t.variable_symbol FROM accounting_bank_transactions t WHERE t.id = ${id} AND ${volnyPohybSql(tx)} FOR UPDATE
   `;
@@ -1044,8 +1141,8 @@ export async function nesediSOdmenou(tx, { receiptId = null, invoiceId = null },
 /**
  * Zrušené párování u faktury odměny, vyúčtování i přiřazené: pohyb `txId` se od
  * ní odpojí a faktura je zase nezaplacená, odměna se tím vrátí k výplatě.
- * Zaplacená jinak (zapsatPlatbu()) zaplacená zůstane a fakturu, kterou platí jiný
- * pohyb, nemění vůbec.
+ * Vyúčtování zrušené odměny je zase Storno. Zaplacená jinak (zapsatPlatbu())
+ * zaplacená zůstane a fakturu, kterou platí jiný pohyb, nemění vůbec.
  *
  * Vrací false, když faktura k odměně nepatří nebo je z Už vyplaceno: pro tu platí
  * totéž co pro ostatní faktury. V transakci, která pohyb napřed zamkla.
@@ -1053,12 +1150,14 @@ export async function nesediSOdmenou(tx, { receiptId = null, invoiceId = null },
 export async function odpojPlatbuOdFaktury(tx, invoiceId, txId) {
   await tx`SELECT 1 FROM accounting_invoices WHERE id = ${invoiceId} FOR UPDATE`;
   const [odm] = await tx`
-    SELECT vyplaceno_dne FROM pletarky_odmeny WHERE invoice_id = ${invoiceId} AND stav = 'schvalena' AND druh <> 'drive'
+    SELECT stav, vyplaceno_dne FROM pletarky_odmeny WHERE invoice_id = ${invoiceId} AND druh <> 'drive'
   `;
   if (!odm) return false;
+  // Platba, která přišla přesně při rušení odměny, stornované vyúčtování zaplatila (src/banka.js): vrátí se na Storno.
+  const stav = odm.stav === 'storno' ? 'Storno' : 'Nezaplacena';
   await tx`
     UPDATE accounting_invoices
-       SET bank_transaction_id = NULL, modified_at = NOW() ${odm.vyplaceno_dne === null ? tx`, status = 'Nezaplacena', paid_date = NULL` : tx``}
+       SET bank_transaction_id = NULL, modified_at = NOW() ${odm.vyplaceno_dne === null ? tx`, status = ${stav}, paid_date = NULL` : tx``}
      WHERE id = ${invoiceId} AND COALESCE(bank_transaction_id, ${txId}) = ${txId}
   `;
   return true;
@@ -1066,8 +1165,8 @@ export async function odpojPlatbuOdFaktury(tx, invoiceId, txId) {
 
 // ── Zrušení ────────────────────────────────────────────────────
 
-/** Dostala už doklad e-mailem? I když pošta neodpověděla nebo pokus skončil bez výsledku: mohl odejít. */
-const dokladOdesel = (odm) => odm.odeslano_at !== null || odm.chyba === NEJISTE || (odm.pokusu > 0 && odm.chyba === '');
+/** Dostala už doklad e-mailem? I když pošta neodpověděla nebo pokus skončil bez výsledku: mohl odejít. Bere odeslano_at, chyba a pokusu. */
+export const dokladOdesel = (odm) => odm.odeslano_at !== null || odm.chyba.startsWith(NEJISTE) || (odm.pokusu > 0 && odm.chyba === '');
 
 /**
  * Zruší odměnu, zakázka se vrátí mezi čekající na schválení.
@@ -1078,7 +1177,9 @@ const dokladOdesel = (odm) => odm.odeslano_at !== null || odm.chyba === NEJISTE 
  *   • Už vyplaceno a bez odměny: vždycky, doklad se jen odpojí.
  *
  * Důvod je povinný. Vrací { ok: true, id, bezeZmeny, email } (email: odešel?
- * null = neposílá se; druhé klepnutí je bezeZmeny), nebo { chyba: 'nenalezeno' }
+ * null = neposílá se; druhé klepnutí je bezeZmeny), k tomu bezRegistrace: true,
+ * když pletařka registraci zrušila nebo zakázka už není a nový doklad k ní
+ * vystavit nejde. Nebo { chyba: 'nenalezeno' }
  * | { chyba: 'bezi' } (doklad se jí zrovna posílá, zpráva o zrušení by ho předběhla)
  * | { chyba: 'neplatna-data', chyby: { duvod } }
  * | { chyba: 'konflikt', duvod: 'zaplacena' (pohyb v bance) | 'zaplacena-jinak' }.
@@ -1115,7 +1216,7 @@ export async function zrusitOdmenu(sql, {
   if (!bezeZmeny) log?.info?.({ odmena: Number(odm.id), druh: odm.druh, userId: uzivatelId }, 'Odměna pletařky zrušená');
   const chyba = napsat && await posliEmail(sql, odm, ({ brand }) => emailZrusenehoDokladu({ brand, cislo: odm.cislo }), { posli, znacka });
   if (chyba) log?.warn?.({ odmena: Number(odm.id), chyba }, 'E-mail o zrušeném dokladu pletařce neodešel');
-  return { ok: true, id: Number(odm.id), bezeZmeny, email: napsat ? !chyba : null };
+  return { ok: true, id: Number(odm.id), bezeZmeny, email: napsat ? !chyba : null, ...(odm.bezRegistrace ? { bezRegistrace: true } : {}) };
 }
 
 // ── PDF a e-mail ───────────────────────────────────────────────
@@ -1140,53 +1241,42 @@ async function posliEmail(sql, r, slozit, { posli, znacka }) {
   }
 }
 
-/** Čím se zakázka řídí, na doklad: den závazného potvrzení, bez něj den, kdy ji pletařka dostala, nebo null. */
-async function smlouvaNaDoklad(sql, odm) {
-  const [o] = await sql`
-    SELECT o.stav, o.potvrzeno_at, o.rozhodnuto_at,
-           (SELECT MAX(u.created_at) FROM poptavky_udalosti u
-             WHERE u.poptavka_id = o.poptavka_id AND u.detail->>'akce' = 'vyber' AND u.detail->'pletarka_ids'->>0 = o.pletarka_id) AS vybrana_at
-      FROM poptavky_pletarky o WHERE o.id = ${odm.osloveni_id}
-  `;
-  if (o?.potvrzeno_at) return { potvrzena: prazskeDatum(o.potvrzeno_at) };
-  // U zrušené je rozhodnuto_at den zrušení, kdy zakázku dostala, ví jen historie.
-  const dohodnuto = o?.stav === 'vybrana' ? o.rozhodnuto_at : o?.vybrana_at;
-  return dohodnuto ? { dohodnuto: prazskeDatum(dohodnuto) } : null;
-}
-
-/** Podklady pro renderOdmenaPdf(): všechno z řádku odměny, jen smlouva z oslovení. */
+/** Podklady pro renderOdmenaPdf(): všechno z řádku odměny, jen objednatel a jméno schvalujícího jsou dnešní. */
 async function podkladyPdf(sql, odm) {
   const [issuer = {}] = await sql`SELECT * FROM company_settings LIMIT 1`;
   const [kdo] = await sql`SELECT first_name, last_name, email FROM users WHERE id = ${odm.schvalil}`;
   const jmeno = [kdo?.first_name, kdo?.last_name].filter(Boolean).join(' ') || kdo?.email || 'One SEIL';
   const { hodina, minuta } = prazskyCas(odm.schvaleno_at);
   return {
-    issuer, odmena: odm, smlouva: await smlouvaNaDoklad(sql, odm), ucetKonec: konecUctu(ctiUcet(odm.prijemce.ucet)),
+    issuer, odmena: odm, smlouva: odm.prijemce.smlouva, ucetKonec: konecUctu(ctiUcet(odm.prijemce.ucet)),
     schvalil: `${jmeno}, ${ceskeDatum(prazskeDatum(odm.schvaleno_at))} v ${hodina}:${String(minuta).padStart(2, '0')}`,
   };
 }
 
+/** Jméno souboru s PDF dokladu, nebo undefined / null (ještě není). */
+const souborPdf = async (sql, odm) => (odm.receipt_id !== null
+  ? await sql`SELECT attachment_path FROM receipts WHERE id = ${odm.receipt_id}`
+  : await sql`SELECT attachment_path FROM accounting_invoices WHERE id = ${odm.invoice_id}`)[0]?.attachment_path;
+
 /** Uložené PDF dokladu, nebo null (ještě není, nebo soubor na disku chybí). */
 async function uloznePdf(sql, odm) {
-  const [doklad] = odm.receipt_id !== null
-    ? await sql`SELECT attachment_path FROM receipts WHERE id = ${odm.receipt_id}`
-    : await sql`SELECT attachment_path FROM accounting_invoices WHERE id = ${odm.invoice_id}`;
-  const soubor = doklad?.attachment_path;
+  const soubor = await souborPdf(sql, odm);
   return soubor && !attachmentMissing(soubor) ? readFile(path.join(MEDIA_DIR, soubor)) : null;
 }
 
 /**
- * Uloží PDF jako přílohu dokladu, jen dokud odměna platí a zábor je náš. Jinak
- * soubor smaže a vrátí false.
+ * Uloží PDF jako přílohu dokladu, jen dokud odměna platí a zábor je náš
+ * (`obnova`: i u zrušené). Jinak soubor smaže a vrátí false.
  */
-async function ulozPdf(sql, odm, pdf, log) {
+async function ulozPdf(sql, odm, pdf, { obnova = false, log }) {
   const soubor = await saveAttachment(pdf, 'application/pdf', `odmena-${odm.cislo}`, { log });
   const priloha = { attachment_path: soubor.filename, attachment_mime: soubor.mime, attachment_size: soubor.size };
   let zapsano = false;
   try {
     zapsano = await sql.begin(async (tx) => {
       const [plati] = await tx`
-        SELECT 1 FROM pletarky_odmeny WHERE id = ${odm.id} AND stav = 'schvalena' AND pokus_at = ${odm.zabor}::text::timestamptz FOR UPDATE
+        SELECT 1 FROM pletarky_odmeny
+         WHERE id = ${odm.id} AND (stav = 'schvalena' OR ${obnova}::boolean) AND pokus_at = ${odm.zabor}::text::timestamptz FOR UPDATE
       `;
       if (!plati) return false;
       if (odm.receipt_id !== null) await tx`UPDATE receipts SET ${tx({ ...priloha, updated_at: new Date() })} WHERE id = ${odm.receipt_id}`;
@@ -1197,6 +1287,38 @@ async function ulozPdf(sql, odm, pdf, log) {
     if (!zapsano) await deleteAttachment(soubor.filename);
   }
   return zapsano;
+}
+
+/** Odměna pro PDF a e-mail (alias odm), se záborem z téhož příkazu. */
+const sloupceDokladu = (sql) => sql`
+  odm.id, odm.shop_id, odm.contact_id, odm.pletarka_id, odm.poptavka_id, odm.osloveni_id, odm.poptavka_cislo, odm.druh, odm.cislo, odm.vs, odm.castka,
+  odm.k_vyplate, odm.predmet, odm.prijemce, odm.schvalil, odm.schvaleno_at, odm.predano::text AS predano, odm.vystaveno::text AS vystaveno,
+  odm.splatnost::text AS splatnost, odm.receipt_id, odm.invoice_id, odm.pokus_at::text AS zabor`;
+
+/**
+ * Vytvoří znovu PDF, které zmizelo z disku, u dokladu, který už odešel nebo je
+ * zrušený. E-mail neposílá. Objednatele a jméno schvalujícího bere dnešní, proto
+ * to zapíše do historie. Vrací výsledek dokoncitDoklad(), nebo null: není co obnovit.
+ */
+async function obnovPdf(sql, id, { pdf, uzivatelId, log }) {
+  const [odm] = await sql`
+    UPDATE pletarky_odmeny odm SET pokus_at = clock_timestamp()
+     WHERE odm.id = ${id} AND odm.druh = ANY(${NASE_DOKLADY}) AND (odm.odeslano_at IS NOT NULL OR odm.stav = 'storno')
+    RETURNING ${sloupceDokladu(sql)}
+  `;
+  if (!odm || !attachmentMissing(await souborPdf(sql, odm))) return null;
+  try {
+    const vytvor = pdf ?? (await import('./pdf.js')).renderOdmenaPdf;
+    const ulozeno = await ulozPdf(sql, odm, Buffer.from(await vytvor(await podkladyPdf(sql, odm))), { obnova: true, log });
+    if (!ulozeno) return { chyba: 'bezi' }; // mezitím ho začal tvořit někdo jiný
+  } catch (err) {
+    log?.error?.({ odmena: id, chyba: err?.code || err?.name }, 'PDF dokladu o odměně se nepodařilo vytvořit');
+    return { chyba: 'neodeslano', text: 'PDF se nepodařilo vytvořit' };
+  }
+  const [poptavka] = await sql`SELECT 1 FROM poptavky WHERE id = ${odm.poptavka_id}`;
+  if (poptavka) await zapisKOdmene(sql, odm, id, `PDF dokladu ${odm.cislo} vytvořené znovu`, 'pdf-znovu', uzivatelId);
+  log?.info?.({ odmena: id, userId: uzivatelId }, 'PDF dokladu o odměně vytvořené znovu');
+  return { ok: true, bezeZmeny: false };
 }
 
 /** Proč dokončení nezačalo: hotový doklad je v pořádku, jinak chyba. Pokus bez výsledku (spadlý proces) mohl e-mail odeslat. */
@@ -1220,26 +1342,32 @@ async function procNejdeDokoncit(sql, id) {
  * dokladu a otisku adresy. Zkusí to nejvýš třikrát, potom jen `znovu: true`
  * („Zkusit znovu“), které počítá od začátku.
  *
+ * U dokladu, který už odešel nebo je zrušený, `znovu: true` vytvoří PDF, které
+ * zmizelo z disku, a e-mail neposílá (obnovPdf()). `uzivatelId` = kdo na to
+ * klepl, do historie.
+ *
  * Vrací { ok: true, bezeZmeny }, nebo { chyba: 'nenalezeno' } (není, je zrušená,
  * nebo doklad není náš) | { chyba: 'bezi' } | { chyba: 'neodeslano', text }.
  * Text chyby zůstane i u odměny (sloupec chyba), po pokusu bez výsledku je tam
- * prázdný. Nevyhodí kvůli PDF ani poště.
+ * prázdný. Jakmile e-mail odejít mohl, začíná textem NEJISTE, i když další pokus
+ * skončil jinak; pozná to dokladOdesel(). Nevyhodí kvůli PDF ani poště.
  */
 export async function dokoncitDoklad(sql, id, {
-  znovu = false, pdf = null, posli = sendEmailPletarce, znacka = znackaProPletarky, log = null,
+  znovu = false, uzivatelId = null, pdf = null, posli = sendEmailPletarce, znacka = znackaProPletarky, log = null,
 } = {}) {
   const oid = ciselneId(id);
   if (!oid) return { chyba: 'nenalezeno' };
+  // Minulý pokus mohl e-mail odeslat (nejisty): ani když tenhle skončí jistou chybou, nesmí se na to zapomenout.
   const [odm] = await sql`
-    UPDATE pletarky_odmeny SET pokus_at = clock_timestamp(), pokusu = ${znovu ? sql`1` : sql`pokusu + 1`}, chyba = ''
-     WHERE id = ${oid} AND stav = 'schvalena' AND druh = ANY(${NASE_DOKLADY}) AND odeslano_at IS NULL
-       AND (${znovu}::boolean OR pokusu < ${MAX_POKUSU})
-       AND (pokus_at IS NULL OR chyba <> '' OR pokus_at <= NOW() - ${ZABOR_PLATI}::interval)
-    RETURNING id, shop_id, contact_id, osloveni_id, poptavka_cislo, druh, cislo, vs, castka, k_vyplate, predmet, prijemce, schvalil, schvaleno_at,
-              predano::text AS predano, vystaveno::text AS vystaveno, splatnost::text AS splatnost, receipt_id, invoice_id,
-              pokusu, pokus_at::text AS zabor
+    UPDATE pletarky_odmeny odm SET pokus_at = clock_timestamp(), pokusu = ${znovu ? sql`1` : sql`odm.pokusu + 1`}, chyba = ''
+      FROM (SELECT id, chyba, pokusu FROM pletarky_odmeny WHERE id = ${oid} FOR UPDATE) pred
+     WHERE odm.id = pred.id AND odm.stav = 'schvalena' AND odm.druh = ANY(${NASE_DOKLADY}) AND odm.odeslano_at IS NULL
+       AND (${znovu}::boolean OR odm.pokusu < ${MAX_POKUSU})
+       AND (odm.pokus_at IS NULL OR odm.chyba <> '' OR odm.pokus_at <= NOW() - ${ZABOR_PLATI}::interval)
+    RETURNING ${sloupceDokladu(sql)}, odm.pokusu, ${vyplacenoSql(sql)}::text AS zaplaceno,
+              (starts_with(pred.chyba, ${NEJISTE}) OR (pred.chyba = '' AND pred.pokusu > 0)) AS nejisty
   `;
-  if (!odm) return procNejdeDokoncit(sql, oid);
+  if (!odm) return (znovu && await obnovPdf(sql, oid, { pdf, uzivatelId, log })) || procNejdeDokoncit(sql, oid);
 
   let chyba = '';
   let soubor = null;
@@ -1248,7 +1376,7 @@ export async function dokoncitDoklad(sql, id, {
     if (!soubor) {
       const vytvor = pdf ?? (await import('./pdf.js')).renderOdmenaPdf;
       soubor = Buffer.from(await vytvor(await podkladyPdf(sql, odm)));
-      if (!await ulozPdf(sql, odm, soubor, log)) return procNejdeDokoncit(sql, oid);
+      if (!await ulozPdf(sql, odm, soubor, { log })) return procNejdeDokoncit(sql, oid);
     }
   } catch (err) {
     chyba = 'PDF se nepodařilo vytvořit';
@@ -1258,10 +1386,14 @@ export async function dokoncitDoklad(sql, id, {
     ...emailDokladu({
       brand, druh: odm.druh, cislo: odm.cislo, zakazka: odm.poptavka_cislo, kVyplate: Number(odm.k_vyplate), splatnost: odm.splatnost,
       ucetKonec: konecUctu(ctiUcet(odm.prijemce.ucet)), penezenka,
+      // Po nejistém pokusu totéž co minule: jiný obsah pod stejným klíčem by pošta odmítla.
+      zaplaceno: odm.nejisty ? null : odm.zaplaceno,
     }),
     attachments: [{ filename: `${odm.druh === 'doklad' ? 'Doklad-o-odmene' : 'Vyuctovani'}-${odm.cislo}.pdf`, content: soubor.toString('base64') }],
     idempotencyKey: `odmena-${odm.cislo}-${otiskAdresy(email)}`,
   }), { posli, znacka });
+
+  if (chyba && odm.nejisty && chyba !== NEJISTE) chyba = `${NEJISTE}. Poslední pokus: ${chyba}`;
 
   await sql`
     UPDATE pletarky_odmeny SET chyba = ${chyba}, odeslano_at = CASE WHEN ${chyba === ''}::boolean THEN clock_timestamp() END

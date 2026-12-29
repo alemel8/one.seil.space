@@ -582,9 +582,9 @@ describe('pravidla pro kartu a e-maily', () => {
     });
   });
 
-  test('konec zakázky: potvrzení, číslo zásilky, předání a příze podle stavu před zrušením', () => {
+  test('konec zakázky: potvrzení, číslo zásilky, předání, hotový kus a příze podle stavu před zrušením', () => {
     const konec = (data) => konecZakazky(zakazka({ stav: 'zrusena', stav_poptavky: 'zrusena', rozhodnuto_at: NOW, stav_pred: 'objednana', ...data }));
-    const nic = { potvrzeno: false, duvod: '', poLhute: false, kod: false, predano: false, prize: false };
+    const nic = { potvrzeno: false, duvod: '', poLhute: false, kod: false, predano: false, upleteno: false, prize: false };
     assert.deepEqual(konec({}), nic);
     const smlouva = { potvrzeni: SNIMEK, potvrzeno_at: kdy(-30) };
     assert.deepEqual(konec(smlouva), { ...nic, potvrzeno: true });
@@ -592,7 +592,10 @@ describe('pravidla pro kartu a e-maily', () => {
     assert.deepEqual(konec({ prize_prijata_dne: den(-3) }), { ...nic, prize: true });
     assert.deepEqual(konec({ stav_pred: 'prize_odeslana' }), { ...nic, prize: true });
     assert.deepEqual(konec({ stav_pred: 'odeslana_zakaznikovi' }), { ...nic, prize: true, predano: true });
+    assert.deepEqual(konec({ stav_pred: 'hotova' }), { ...nic, predano: true }, 'den předání nikdo nezapsal');
     assert.deepEqual(konec({ predano_at: kdy(-1) }), { ...nic, predano: true });
+    assert.deepEqual(konec({ doruceno_at: kdy(-1) }), { ...nic, predano: true }, 'zákazník ho má, takže ho předala');
+    assert.deepEqual(konec({ upleteno_at: kdy(-1) }), { ...nic, upleteno: true });
     assert.equal(konec({ zpravy: [zprava('kod', CISLO_ZASILKY)] }).kod, false, 'číslo jí neodešlo');
     assert.equal(konec({ zpravy: [zprava('kod', CISLO_ZASILKY, { odeslano_at: NOW })] }).kod, true);
     // Vybraná ještě před zrušením: rozhoduje stav poptávky teď.
@@ -831,6 +834,7 @@ describe('zakázky nad databází', { skip: PRESKOCIT }, () => {
       DELETE FROM notification_log
        WHERE event_type = 'pletarky_zakazka'
          AND split_part(event_key, ':', 2) = ANY(${zakazky.flatMap((x) => [String(x.id), x.poptavka_id])})`;
+    await sql`DELETE FROM pletarky_odmeny WHERE shop_id = ANY(${shopIds})`;
     await sql`DELETE FROM poptavky WHERE shop_id = ANY(${shopIds})`;
     if (objednavky.length) {
       await sql`UPDATE accounting_invoices SET proforma_invoice_id = NULL WHERE order_id = ANY(${objednavky})`;
@@ -1802,7 +1806,7 @@ describe('zakázky nad databází', { skip: PRESKOCIT }, () => {
     assert.ok((await vyber({ s: shop.bezPodminek, souhlas: null })).includes('Potom se vám ozveme a domluvíme, jak k vám dorazí příze.'), 'bez podmínek jako dosud');
   });
 
-  test('zrušení zakázky: podle potvrzení, čísla zásilky, předání a příze', async () => {
+  test('zrušení zakázky: podle potvrzení, čísla zásilky, předání, hotového kusu, příze a odměny', async () => {
     const zrusena = async (data, pred = async () => {}) => {
       const z = await zadana(data);
       await pred(z);
@@ -1818,19 +1822,32 @@ describe('zakázky nad databází', { skip: PRESKOCIT }, () => {
     const CELA = 'Odměnu vám zaplatíme celou.';
     const PRIZE = 'Přízi a rozpracovaný kus nám prosím pošlete zpět na naše náklady.';
     const KUS = 'Kus zákazníkovi už neposílejte, pošlete ho na naše náklady nám.';
-    const vse = [CAST, CELA, PRIZE, KUS, 'Pokud už pletete nebo vám přišla příze'];
+    const UPLETENY = 'Kus a zbytek příze nám prosím pošlete na naše náklady.';
+    const VYRIZENO = 'Na domluvě o odměně se tím nic nemění.';
+    const vse = [CAST, CELA, PRIZE, KUS, 'Pokud už pletete nebo vám přišla příze', UPLETENY, VYRIZENO];
     const over = async (popis, [konec, t], cekaKonec, vety) => {
       assert.deepEqual(konec, cekaKonec, popis);
       assert.deepEqual(vse.filter((v) => t.includes(v)), vety, `${popis}: ${t}`);
     };
-    const nic = { potvrzeno: false, kod: false, predano: false, prize: false };
+    const nic = { potvrzeno: false, kod: false, predano: false, upleteno: false, prize: false };
     await over('bez potvrzení', await zrusena({}), nic, [vse[4]]);
     await over('potvrzená, příze neodešla', await zrusena(smlouva), { ...nic, potvrzeno: true }, [CAST]);
     await over('potvrzená, plete', await zrusena({ ...smlouva, poptavka: { stav: 'prize_odeslana' } }), { ...nic, potvrzeno: true, prize: true }, [CAST, PRIZE]);
     const sCislem = ({ o }) => sql`INSERT INTO pletarky_zpravy (osloveni_id, druh, klic, data, pokusu, pokus_at, odeslano_at) VALUES (${o}, 'kod', ${CISLO_ZASILKY}, '{}', 1, NOW(), NOW())`;
     await over('má číslo zásilky', await zrusena({ ...smlouva, poptavka: { stav: 'poslat_zakaznikovi' } }, sCislem), { ...nic, potvrzeno: true, prize: true, kod: true }, [CELA, KUS]);
     await over('předala', await zrusena({ ...smlouva, predano_at: NOW, poptavka: { stav: 'odeslana_zakaznikovi' } }, sCislem),
-      { potvrzeno: true, prize: true, kod: true, predano: true }, [CELA]);
+      { ...nic, potvrzeno: true, prize: true, kod: true, predano: true }, [CELA]);
+    await over('hotová, předání nikdo nezapsal', await zrusena({ ...smlouva, poptavka: { stav: 'hotova' } }), { ...nic, potvrzeno: true, predano: true }, [CELA]);
+    await over('má upleteno, zatím nic neposlala', await zrusena({ ...smlouva, upleteno_at: NOW, poptavka: { stav: 'prize_odeslana' } }),
+      { ...nic, potvrzeno: true, prize: true, upleteno: true }, [CELA, UPLETENY]);
+    // Odměnu už má schválenou, nebo je domluvené, že žádná nebude: nic dalšího neslibujeme.
+    for (const odmena of [{ stav: 'schvalena', druh: 'doklad', castka: 1500, k_vyplate: 1500 }, { stav: 'neni', castka: 0, k_vyplate: 0 }]) {
+      const vyrizena = ({ p, pl, o }) => sql`INSERT INTO pletarky_odmeny ${sql({
+        shop_id: shop.b.id, contact_id: pl.contact_id, pletarka_id: pl.id, osloveni_id: o, poptavka_id: p.id, ...odmena,
+      })}`;
+      await over(`odměna ${odmena.stav}`, await zrusena({ ...smlouva, predano_at: NOW, poptavka: { stav: 'odeslana_zakaznikovi' } }, vyrizena),
+        { ...nic, potvrzeno: true, prize: true, predano: true, maOdmenu: true }, [VYRIZENO]);
+    }
 
     // Ostatních v téže poptávce se smlouva netýká.
     const z = await zadana(smlouva);

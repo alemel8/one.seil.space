@@ -56,6 +56,29 @@ export async function shodaBezCisla(sql, { supplier, ico, datum, celkem }) {
 }
 
 /**
+ * Faktura pletařky s jiným číslem, než je `cislo`. Za dvě zakázky fakturuje pletařka
+ * klidně týž den stejnou částku, IČO, datum a částka z nich tedy jeden doklad nedělají.
+ * Čísla se porovnávají podle číslic (2027-0801 = FV20270801). Když jedno chybí nebo je
+ * u faktury jen číslo z POHODY, jiné není. Platné vyúčtování taky ne: vystavil ho systém
+ * a vlastní faktura k té zakázce nepatří. U dodavatele, který pletařkou není, vždycky ne.
+ * Podmínka do dotazu nad accounting_invoices.
+ */
+export function jinaFakturaPletarkySql(sql, cislo) {
+  const cislice = String(cislo || '').replace(/\D/g, '');
+  if (!cislice) return sql`FALSE`;
+  return sql`(
+    EXISTS (SELECT 1 FROM pletarky p WHERE ico_klic(p.ico) = ico_klic(accounting_invoices.supplier_ico))
+    AND regexp_replace(
+      COALESCE(NULLIF(supplier_number, ''), CASE WHEN pohoda_v_evidenci THEN '' ELSE number END), '[^0-9]', '', 'g'
+    ) NOT IN ('', ${cislice})
+    AND NOT EXISTS (
+      SELECT 1 FROM pletarky_odmeny odm
+       WHERE odm.invoice_id = accounting_invoices.id AND odm.druh = 'vyuctovani' AND odm.stav = 'schvalena'
+    )
+  )`;
+}
+
+/**
  * Faktura bez vazby na Disk se stejným číslem od dodavatele (u faktur z POHODY sloupec
  * Doklad). Jediná cesta k dokladu bez IČO a v cizí měně, kde datum ani částka nesedí.
  * Dvě různá IČO jsou různí dodavatelé. Když jedna strana IČO nemá, krátké číslo samo

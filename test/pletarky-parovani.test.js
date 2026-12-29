@@ -44,7 +44,7 @@ const TEHDY = new Date('2018-05-15T10:00:00Z');
 const PLATBA = '2018-05-14';
 
 const PRAVO = 'ucetnictvi.odmeny-pletarek';
-const NESEDI = 'Platba nesedí s odměnou. Zapište ji u odměny jako Zaplaceno jinak.';
+const NESEDI = 'Platba nesedí s odměnou, nespárovala se. Připojit jde jen odeslaná platba na stejnou částku, a jen dokud odměna není zaplacená. Když pletařka touhle platbou dostala celou odměnu, třeba za dvě zakázky najednou, zapište ji u odměny jako Zaplaceno jinak. Když se peníze vrátily, zrušte párování původní platby.';
 const VOLNY = { receipt: null, invoice: null, interni: null, kdo: null, kdy: null };
 
 describe('platby odměn z banky', { skip: PRESKOCIT }, () => {
@@ -335,14 +335,14 @@ describe('platby odměn z banky', { skip: PRESKOCIT }, () => {
       const [t1, t2] = [await platba(spatna), await platba(dobra)];
       const pred = await vse(spatna, t1);
       const { log, zapsano } = zapisnik();
-      // Účtenku první odměny drží někdo jiný déle, než se na ni čeká.
-      const netrpelivy = postgres(lokalniDatabaze(), { max: 1, onnotice: () => {}, connection: { lock_timeout: 300 } });
+      // Účtenku první odměny drží někdo jiný. Spojení je obyčejné jako v provozu, čekání musí omezit krok sám.
       const drzitel = await drzet((tx) => tx`SELECT 1 FROM receipts WHERE id = ${spatna.receiptId} FOR UPDATE`);
+      const beh = sparuj({ log });
       try {
-        assert.equal(await sparuj({ log }, netrpelivy), 1);
+        assert.equal(await Promise.race([beh, new Promise((res) => setTimeout(res, 8000, 'pořád čeká'))]), 1);
       } finally {
         await drzitel.konec();
-        await netrpelivy.end();
+        await beh;
       }
       assert.deepEqual(zapsano, [
         ['error', { pohyb: t1, chyba: '55P03' }, 'Platbu se nepodařilo spárovat s odměnou pletařky'],
@@ -387,6 +387,19 @@ describe('platby odměn z banky', { skip: PRESKOCIT }, () => {
         assert.deepEqual([znovu.vysledky[0].imported, znovu.vysledky[0].skipped, znovu.odmeny], [0, 2, 0]);
       });
       assert.equal(await zaplaceno(nase), null, 'transakce se vrátila');
+    });
+
+    test('cizí faktura s číslem z týchž číslic a se stejnou částkou platbu odměny nevezme', async () => {
+      const nase = await dokladOOdmene();
+      const cislo = nase.o.cislo.replace(/\D/g, '');
+      const cizi = await od.faktura({ number: cislo, supplier_number: cislo });
+      await naoko(async (db) => {
+        const v = await stahni(db, [zFio(7, -800, nase.o.vs)]);
+        assert.deepEqual([v.vysledky[0].imported, v.vysledky[0].matched, v.odmeny], [1, 0, 1]);
+        const { receipt, invoice } = await spojeni(db, 7);
+        assert.deepEqual([receipt, invoice, await den_(db, nase)], [nase.receiptId, null, '2150-05-14']);
+        assert.deepEqual([...await db`SELECT status, bank_transaction_id AS pohyb FROM accounting_invoices WHERE id = ${cizi.id}`], [{ status: 'Nezaplacena', pohyb: null }]);
+      });
     });
 
     test('když se odměny spárovat nepodaří, stažení doběhne a do logu jde jen kód chyby', async () => {
@@ -488,7 +501,7 @@ describe('platby odměn z banky', { skip: PRESKOCIT }, () => {
       assert.equal(kam(await paruj(spolecna, { receiptId: paragon.id })), BANKA);
       for (const o of dve) assert.equal(await zaplaceno(o), PLATBA);
 
-      const prijata = await od.faktura({ amount: 1600, total_amount: 1600 });
+      const prijata = await od.faktura({ amount: 1600, total_amount: 1600, status: 'Zaplacena', paid_date: '2018-04-01' });
       await drive({ invoiceId: prijata.id });
       const cast = await od.pohyb({ amount: 1000, transaction_date: PLATBA });
       assert.equal(kam(await paruj(cast, { invoiceId: prijata.id })), BANKA);
@@ -624,15 +637,19 @@ describe('platby odměn z banky', { skip: PRESKOCIT }, () => {
     test('zrušené vyúčtování odpojením pohybu neožije', async () => {
       const o = await vyuctovani();
       assert.equal((await zrus(o)).ok, true);
-      const t = await platba(o, { matched_invoice_id: o.invoiceId });
-      await sql`UPDATE accounting_invoices SET bank_transaction_id = ${t} WHERE id = ${o.invoiceId}`;
-      await odpoj(t);
-      assert.deepEqual(await faktura(o.invoiceId), { status: 'Storno', den: null, pohyb: null });
-      assert.deepEqual(await pohyb(t), { ...VOLNY, kdo: ucetni.id });
+      // Platba, která přišla přesně při rušení odměny, nechá stornované vyúčtování zaplacené (zaplatDokladPohybem()).
+      for (const zaplacene of [{}, { status: 'Zaplacena', paid_date: PLATBA }]) {
+        const t = await platba(o, { matched_invoice_id: o.invoiceId });
+        await sql`UPDATE accounting_invoices SET ${sql({ ...zaplacene, bank_transaction_id: t })} WHERE id = ${o.invoiceId}`;
+        await odpoj(t);
+        assert.deepEqual(await faktura(o.invoiceId), { status: 'Storno', den: null, pohyb: null });
+        assert.deepEqual(await pohyb(t), { ...VOLNY, kdo: ucetni.id });
+      }
     });
 
     test('Už vyplaceno zůstane vyplacené a jeho doklad i ostatní jen ztratí odkaz na pohyb', async () => {
-      const [prijata, obycejna] = [await od.faktura(), await od.faktura()];
+      const uhrazena = { status: 'Zaplacena', paid_date: PLATBA };
+      const [prijata, obycejna] = [await od.faktura(uhrazena), await od.faktura()];
       const [starsi] = await drive({ invoiceId: prijata.id });
       for (const invoiceId of [prijata.id, obycejna.id]) {
         const t = await od.pohyb({ transaction_date: PLATBA });
@@ -646,6 +663,36 @@ describe('platby odměn z banky', { skip: PRESKOCIT }, () => {
       await paruj(t, { receiptId: u.id });
       await odpoj(t);
       assert.deepEqual(await uctenka(u.id), { status: 'Zaúčtována', pohyb: null });
+    });
+
+    test('Zaplaceno jinak vzaté zpět po interním dokladu: platí den pohybu a zrušený doklad fakturu vrátí k zaplacení', async () => {
+      for (const o of [await vyuctovani(), await vlastniFaktura()]) {
+        assert.equal((await jinak(o)).ok, true);
+        const txId = await od.pohyb({ transaction_date: PLATBA });
+        const doklad = await zalozInterniDoklad(sql, { txId, radky: [{ invoiceId: o.invoiceId }] });
+        assert.equal((await vzitPlatbuZpet(sql, { id: o.id })).ok, true);
+        assert.deepEqual([await zaplaceno(o), await faktura(o.invoiceId)], [PLATBA, { status: 'Zaplacena', den: PLATBA, pohyb: txId }]);
+        await zrusInterniDoklad(sql, { id: doklad.id, uzivatelId: ucetni.id });
+        assert.deepEqual([await zaplaceno(o), await faktura(o.invoiceId)], [null, { status: 'Nezaplacena', den: null, pohyb: null }]);
+      }
+    });
+
+    test('faktura, ke které už v bance patří platba: přiřadit jde, jen když ji platí celou', async () => {
+      const zkus = async (udelej) => {
+        const x = await od.zakazka(shop, { profil: { ico: ICO }, udaje: { narozeni: null } });
+        const f = await od.faktura();
+        await udelej(f.id);
+        const v = await priraditFakturu(sql, { osloveniId: x.o, invoiceId: f.id, now: NOW });
+        return v.ok ? [v.ok, await zaplaceno(v)] : v.duvod;
+      };
+      const zBanky = (sloupce) => async (invoiceId) => { await paruj(await od.pohyb({ transaction_date: PLATBA, ...sloupce }), { invoiceId }); };
+      for (const jina of [{ amount: 300 }, { type: 'credit' }, { currency: 'EUR' }]) assert.equal(await zkus(zBanky(jina)), 'jina-platba', JSON.stringify(jina));
+      assert.deepEqual(await zkus(zBanky({})), [true, PLATBA]);
+      const druha = await od.faktura();
+      assert.deepEqual(await zkus(async (id) => {
+        const txId = await od.pohyb({ amount: 1600, transaction_date: PLATBA });
+        await zalozInterniDoklad(sql, { txId, radky: [{ invoiceId: id }, { invoiceId: druha.id }] });
+      }), [true, PLATBA], 'jedna platba za dvě faktury interním dokladem');
     });
 
     test('interní doklad na dvě vyúčtování: jedna platba je zaplatí a zrušený je zase vrátí', async () => {
@@ -795,6 +842,16 @@ describe('platby odměn z banky', { skip: PRESKOCIT }, () => {
       // Volný pohyb, na který odměna dál ukazuje, by zaplatil dvě.
       assert.deepEqual(await pohyb(t), { ...VOLNY, kdo: ucetni.id });
       assert.deepEqual([(await uctenka(o.receiptId)).pohyb, await zaplaceno(o)], [null, null]);
+    });
+
+    test('smazání obyčejné účtenky a zrušení jejího párování se nezablokují', async () => {
+      const u = await od.uctenka();
+      const t = await od.pohyb({ transaction_date: PLATBA });
+      await paruj(t, { receiptId: u.id });
+      const drzPohyb = (tx) => tx`SELECT 1 FROM accounting_bank_transactions WHERE id = ${t} FOR UPDATE`;
+      const [odpojeni, smazani] = await behem(sql, drzPohyb, [() => odpoj(t), () => spravce.post(`/ucetnictvi/uctenky/${u.id}/smazat`)]);
+      assert.deepEqual([kam(odpojeni), kam(smazani)], [BANKA, '/ucetnictvi/uctenky']);
+      assert.deepEqual([await pohyb(t), await od.uctenkaPodleId(u.id)], [{ ...VOLNY, kdo: ucetni.id }, undefined]);
     });
 
     test('ruční párování a stažení téže platby: druhé už ji najde spárovanou', async () => {

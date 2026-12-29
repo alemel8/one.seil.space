@@ -65,18 +65,20 @@ složky se výchozí stav zapíše znovu.
 
 Před založením se hledá stejná faktura bez vazby na Disk: stejné IČO a číslo dokladu
 a k tomu datum nebo částka, nebo stejné IČO, datum a částka; když jedna strana IČO nemá,
-stejné číslo a název a k tomu datum nebo částka. Shoda s jedinou fakturou se k ní
-připojí (doplní se vazba a chybějící příloha, číslo a stav zůstávají). Chybějící je
-i příloha, na kterou záznam ukazuje, ale soubor na disku není: přílohy uložené před
-trvalým svazkem (do 19. 8. 2026) zmizely s kontejnerem a doplní se z Disku. Existující
-soubor se nepřepisuje. Číslo samo nestačí, u faktur z POHODY je v `number` její
-interní číslo.
+stejné číslo a název a k tomu datum nebo částka. U pletařky samotné datum a částka
+nestačí, když má faktura jiné číslo: za dvě zakázky přijdou klidně týž den dvě stejné.
+Shoda s jedinou fakturou se k ní připojí (doplní se vazba a chybějící příloha, číslo
+a stav zůstávají). Chybějící je i příloha, na kterou záznam ukazuje, ale soubor na disku
+není: přílohy uložené před trvalým svazkem (do 19. 8. 2026) zmizely s kontejnerem
+a doplní se z Disku. Existující soubor se nepřepisuje. Číslo samo nestačí, u faktur
+z POHODY je v `number` její interní číslo.
 
 Když se nepřipojí a v systému je faktura se stejným číslem i dodavatelem, se stejným
 číslem (bez ohledu na mezery a pomlčky), datem a částkou, nebo u dokladu bez čísla se
 stejným dodavatelem, datem a částkou, soubor skončí stavem `chyba`, nic se nezaloží
-a rozhodne člověk. Datum v jiném tvaru než RRRR-MM-DD je taky chyba, jinak by se uložilo
-posunuté. Doklad bez vytěženého čísla dostane jako číslo název souboru.
+a rozhodne člověk. Stejně skončí kopie Dokladu o odměně pletařky, ten je v účtenkách.
+Datum v jiném tvaru než RRRR-MM-DD je taky chyba, jinak by se uložilo posunuté. Doklad
+bez vytěženého čísla dostane jako číslo název souboru.
 
 **Párování starých dokladů.** Na záložce Nenahrané zaškrtávátko v hlavičce vybere všechny doklady, pak Načíst vybrané. Doklad se připojí k faktuře podle čísla dodavatele (`supplier_number`, sloupec Doklad z exportu POHODY, doplňuje ho `scripts/import-faktury-xlsx.js`; porovnává se bez pomlček, mezer a písmen před aspoň šesti číslicemi, INV17895142 = 17895142), jinak podle IČO, data a částky. Vytěžení bere částky za celý doklad, i když je uhrazený zálohou a k úhradě zbývá 0 (konečné faktury WEDOSu). Starý doklad bez shody nikdy nezaloží fakturu: dostane stav `nesparovano`, automatika ho nezkouší a řádek nabídne Založit jako novou; víc naráz založí Založit vybrané nespárované jako nové. Faktury starší než export z POHODY číslo dodavatele nemají, párují se jen podle IČO, data a částky, případně po nahrání staršího exportu. Volba `jenParovat` u `importujSoubor()` vynutí totéž (jen připojit, nikdy nezaložit) u kteréhokoli souboru, i nového nebo chybového; použilo ji hromadné párování dokladů roku 2026 (5. 12. 2026).
 
@@ -85,6 +87,7 @@ Známé meze, které se neřeší, protože v řádku není uložený jeho půvo
 - Dva doklady téhož dodavatele se stejným dnem a částkou a jiným číslem (dvě obnovy
   domén): když je jeden zadaný ručně nebo z POHODY, druhý se k němu připojí a číslo
   se nezapíše. Stejná shoda je jediná cesta k faktuře z POHODY s interním číslem.
+  U pletařky to platí jen pro fakturu z POHODY, která její číslo nenese.
 - Když takové řádky bez vazby na Disk existují dva a doklad má jiné číslo, připojení
   je nejasné, takže vznikne třetí řádek.
 - Dva různí dodavatelé se stejným číslem, datem a částkou skončí chybou, faktura se
@@ -143,7 +146,8 @@ E-mail, odtud jdou na Disk (`src/schranka-dokladu.js`, stránka Přijaté faktur
 schránky). Schránka se jen čte. První kontrola zapíše, kde schránka je, a načítají se
 až nové e-maily. Faktura a doklad o platbě se založí; zálohová faktura, dobropis a jiné
 PDF se jen zapíšou jako Není faktura. Doklad, který v One SEIL už je (z Disku, ručně),
-nic nezaloží: odkaz vede na něj a chybějící příloha se mu doplní.
+nic nezaloží: odkaz vede na něj a chybějící příloha se mu doplní. Fakturu nezaloží ani
+kopie Dokladu o odměně pletařky a její faktury se rozlišují podle čísla jako u Disku.
 
 - [ ] Coolify: `INVOICE_IMAP_PASSWORD` (heslo ke schránce invoice@seil.cz), redeploy
 - [ ] Meta (Business Suite → Fakturace → Kontakty) a Sklik: fakturační e-mail invoice@seil.cz

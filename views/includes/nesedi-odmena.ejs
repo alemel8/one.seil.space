@@ -4,4 +4,4 @@
   odměna zaplacená či zrušená je. Nic se nespárovalo.
   Parametry: odmena (public_id), odkaz (smí uživatel odměnu otevřít).
 %>
-<div data-hlaska class="hlaska hlaska-chyba" role="alert" data-nesedi-odmena>Platba nesedí s odměnou. Zapište ji u odměny jako Zaplaceno jinak.<% if (odkaz) { %> <a href="/ucetnictvi/odmeny-pletarek/<%= odmena %>">Otevřít odměnu</a><% } %></div>
+<div data-hlaska class="hlaska hlaska-chyba" role="alert" data-nesedi-odmena>Platba nesedí s odměnou, nespárovala se. Připojit jde jen odeslaná platba na stejnou částku, a jen dokud odměna není zaplacená. Když pletařka touhle platbou dostala celou odměnu, třeba za dvě zakázky najednou, zapište ji u odměny jako Zaplaceno jinak. Když se peníze vrátily, zrušte párování původní platby.<% if (odkaz) { %> <a href="/ucetnictvi/odmeny-pletarek/<%= odmena %>">Otevřít odměnu</a><% } %></div>
