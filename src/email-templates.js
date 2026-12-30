@@ -111,13 +111,15 @@ export const note = (text) =>
   `<div style="text-align:center;font-size:12px;color:#94a3b8">${text}</div>`;
 
 /** Sledování zásilky. Odkaz dodá volající – dopravce není vlastnost šablony. */
-export const trackingBlock = (brand, trackingNumber, trackingUrl) => `
+export const trackingBlock = (brand, trackingNumber, trackingUrl, {
+  nadpis = 'Sledování zásilky', cislo = 'Číslo zásilky', odkaz = 'Sledovat zásilku',
+} = {}) => `
         <div style="background:#eff6ff;border-radius:10px;padding:16px 20px;margin-bottom:20px">
-          ${sectionLabel('Sledování zásilky')}
+          ${sectionLabel(nadpis)}
           <table cellpadding="0" cellspacing="0" width="100%">
-            ${infoRow('Číslo zásilky', esc(trackingNumber))}
+            ${infoRow(cislo, esc(trackingNumber))}
           </table>
-          ${trackingUrl ? `<div style="margin-top:8px"><a href="${esc(trackingUrl)}" style="color:${brand.color_primary};text-decoration:none;font-size:13px;font-weight:600">Sledovat zásilku →</a></div>` : ''}
+          ${trackingUrl ? `<div style="margin-top:8px"><a href="${esc(trackingUrl)}" style="color:${brand.color_primary};text-decoration:none;font-size:13px;font-weight:600">${esc(odkaz)} →</a></div>` : ''}
         </div>`;
 
 /**

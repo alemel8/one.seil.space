@@ -68,6 +68,7 @@ import { rozesliRozhodnuti, viditelneOsloveni, zakazkaDetailProApi } from './ple
 import { prevedFotku } from './pletarky-fotky.js';
 import { fotkaZTela, souborFotky } from './pletarky-reference.js';
 import { doplnSmlouvu } from './pletarky-archiv.js';
+import { oznamitNaCeste } from './pletarky-na-ceste.js';
 
 const STORNO = 'Stornována';
 const POSLAT = 'poslat_zakaznikovi';
@@ -815,12 +816,14 @@ async function zapsatOdDopravce(tx, z, { sloupec, akce, text, cislo, kdy }) {
  * zákazníkovi, kus v balíku není a k zakázce nepíše nic.
  *
  * `cislo` je číslo, na které se dopravce ptal: když ho mezitím někdo přepsal,
- * stav patří jiné zásilce a nezapíše se. `stav` z fetchPacketStatus(), `zapis(sql,
+ * stav patří jiné zásilce a nezapíše se. Dokud balík jede, dostane zákazník jednou
+ * e-mail, že je kus na cestě (`naCeste`, src/pletarky-na-ceste.js).
+ * `stav` z fetchPacketStatus(), `zapis(sql,
  * id, stav, now)` zapíše stav k objednávce. Dál now, log, zpracuj a volby
  * zpracujZakazky(). Vrací, jestli se stav zapsal.
  */
 export async function zapsatStavZasilky(sql, orderId, {
-  cislo, stav, zapis, now = new Date(), log = null, zpracuj = zpracujZakazky, ...volby
+  cislo, stav, zapis, now = new Date(), log = null, zpracuj = zpracujZakazky, naCeste = oznamitNaCeste, ...volby
 }) {
   const [n] = await sql`SELECT poptavka_id FROM nabidky WHERE shop_order_id = ${orderId} AND stav = 'schvalena' ORDER BY id DESC LIMIT 1`;
   const krok = await sql.begin(async (tx) => {
@@ -828,7 +831,8 @@ export async function zapsatStavZasilky(sql, orderId, {
     const nese = z?.order_id === orderId && balikNeseKus(z);
     const [o] = await tx`SELECT tracking_number FROM shop_orders WHERE id = ${orderId} FOR NO KEY UPDATE`;
     if (normalizujCisloZasilky(o?.tracking_number) !== cislo) return { zapsano: false };
-    if (nese && V_BALIKU.includes(z.stav_poptavky) && jePrevzataDopravcem(stav)) {
+    const jede = nese && V_BALIKU.includes(z.stav_poptavky) && jePrevzataDopravcem(stav);
+    if (jede) {
       const hlaseni = { cislo, kdy: stav.dateTime ?? now };
       const poprve = await zapsatOdDopravce(tx, z, { ...hlaseni, sloupec: 'predano_at', akce: 'predano', text: 'Kus předaný dopravci' });
       if (stav.codeText === 'delivered') await zapsatOdDopravce(tx, z, { ...hlaseni, sloupec: 'doruceno_at', akce: 'prevzato', text: 'Zákazník kus převzal' });
@@ -838,10 +842,11 @@ export async function zapsatStavZasilky(sql, orderId, {
     // Cestu zpátky hlásí dopravce i běžným stavem s příznakem. K objednávce se ukládá jen kód.
     const vraciSe = stav.isReturning && jePrevzataDopravcem({ codeText: stav.codeText });
     await zapis(tx, orderId, vraciSe ? { ...stav, codeText: 'posted back' } : stav, now);
-    return { zapsano: true, z: nese ? z : null };
+    return { zapsano: true, z: nese ? z : null, naCeste: jede && stav.codeText !== 'delivered' };
   });
   // Na pozadí: na poštu nečekají další dotazy na dopravce ani dobírky v dalším tiku.
   if (krok.z) void pokracuj(sql, krok.z, { zpracuj, now, log, ...volby });
+  if (krok.naCeste) void naCeste(sql, { poptavkaId: krok.z.poptavka_id, orderId, cislo }, { log });
   return krok.zapsano;
 }
 

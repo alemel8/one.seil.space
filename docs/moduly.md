@@ -2406,6 +2406,11 @@ zapíše se jen den, stav poptávky zůstane a nic se neposílá. Převzetí dř
 předání neprojde. Když den převzetí ví jen Zásilkovna, karta ho ukáže s „podle
 Zásilkovny“ a smazáním ručního zápisu nezmizí.
 
+**Kus je na cestě** (`src/pletarky-na-ceste.js`). Jakmile Zásilkovna balík s kusem
+převezme, dostane zákazník za značku e-shopu e-mail s číslem zásilky, jeden na každé
+číslo. Když první hlášení přijde až s doručením, nepošle se. Neodeslaný se zkouší
+znovu nejdéle 20 hodin. Odeslání i nezdar jsou v historii poptávky.
+
 Připomínka přijde i tehdy, když pletařka balík týden nepodá, Zásilkovna
 o zásilce týden nic neví nebo ji zruší, chybí den předání, nebo pletařka týden
 nereaguje na doplnění. Každá jednou, u nového čísla zásilky a nového vrácení

@@ -61,7 +61,8 @@
  *
  * Převzetím se objednávka vyřídí jako ta ze skladu, ale jen když je poptávka
  * Odeslaná zákazníkovi nebo Hotová: balík, který odešel dřív než kus, ji
- * nevyřídí. Fakturu má zákazník od zaplacení, vyřízení tedy jen přepne stav;
+ * nevyřídí. Fakturu má zákazník od zaplacení, vyřízení tedy jen přepne stav a e-mail,
+ * že je kus na cestě, pošle src/pletarky-na-ceste.js;
  * u dobírky ji teprve vystaví a pošle, jako u běžné objednávky. Stornovanou,
  * ani tu, kterou automat vyřídil a člověk ji vrátil, nechá být. Nepovedené
  * vyřízení se zkusí znovu při dalším dotazu na dopravce, u doručeného balíku,
@@ -219,13 +220,13 @@ async function zapisStav(sql, id, stav, now) {
  * Zapíše stav zásilky k objednávce, u zakázky na míru i k ní. Vrací, jestli se
  * zapsal: ne, když číslo zásilky mezitím někdo přepsal, nebo zápis selhal.
  */
-async function zapisZasilku(sql, z, cislo, stav, { now, log, zpracuj }) {
+async function zapisZasilku(sql, z, cislo, stav, { now, log, zpracuj, naCeste }) {
   if (!z.zakazka) {
     await zapisStav(sql, z.id, stav, now);
     return true;
   }
   try {
-    return await zapsatStavZasilky(sql, z.id, { cislo, stav, zapis: zapisStav, now, log, zpracuj });
+    return await zapsatStavZasilky(sql, z.id, { cislo, stav, zapis: zapisStav, now, log, zpracuj, naCeste });
   } catch (err) {
     log?.error?.({ order: z.order_number, zasilka: cislo, chyba: textChyby(err) }, 'Stav zásilky se k zakázce na míru nepodařilo zapsat');
     await sql`UPDATE shop_orders SET packet_checked_at = ${now} WHERE id = ${z.id}`;
@@ -234,7 +235,7 @@ async function zapisZasilku(sql, z, cislo, stav, { now, log, zpracuj }) {
 }
 
 /** Zeptá se na zásilku a stav zapíše. Null, když se ho nepodařilo zjistit nebo zapsat. `popis` = co do logu po chybě dopravce. */
-async function zjistiDoruceni(sql, z, { nactiStav, now, log, zpracuj }, popis) {
+async function zjistiDoruceni(sql, z, { nactiStav, now, log, zpracuj, naCeste }, popis) {
   const cislo = normalizujCisloZasilky(z.tracking_number);
   let stav = null;
   if (cislo) {
@@ -248,7 +249,7 @@ async function zjistiDoruceni(sql, z, { nactiStav, now, log, zpracuj }, popis) {
     await sql`UPDATE shop_orders SET packet_checked_at = ${now} WHERE id = ${z.id}`;
     return null;
   }
-  return await zapisZasilku(sql, z, cislo, stav, { now, log, zpracuj }) ? stav : null;
+  return await zapisZasilku(sql, z, cislo, stav, { now, log, zpracuj, naCeste }) ? stav : null;
 }
 
 /** Push o vrácené dobírce, jednou na objednávku. */
@@ -334,14 +335,14 @@ let bezi = false;
  */
 export async function tikSledovaniZasilek(log, {
   sql = getDb(), now = new Date(), nactiStav = fetchPacketStatus,
-  vyrid = vyridObjednavku, notify = sendPushToAll, zpracuj,
+  vyrid = vyridObjednavku, notify = sendPushToAll, zpracuj, naCeste,
 } = {}) {
   if (bezi) return { preskoceno: 'bezi' };
   // Bez hesla se Zásilkovny zeptat nejde – stejně jako štítky v expedici.
   if (nactiStav === fetchPacketStatus && !process.env.PACKETA_API_PASSWORD) return { preskoceno: 'bez-hesla' };
 
   bezi = true;
-  const volby = { nactiStav, now, log, zpracuj };
+  const volby = { nactiStav, now, log, zpracuj, naCeste };
   try {
     const zasilky = await najdiSledovaneZasilky(sql, { now });
     const vyrizene = [];
