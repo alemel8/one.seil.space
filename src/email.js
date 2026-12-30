@@ -1298,6 +1298,66 @@ export async function sendDotazZakaznikovi(zprava) {
   return { id: id || '', subject: parametry.subject };
 }
 
+// ── Kus na míru je na cestě (src/pletarky-na-ceste.js) ───────
+
+const TEXTY_NA_CESTE = {
+  cs: {
+    nadpis: 'Váš kus je na cestě', objednavka: 'Objednávka', pozdrav: 'Dobrý den,',
+    uvod: 'kus, který jste si u nás nechali uplést na míru, je hotový a Zásilkovna ho už převzala. O doručení vám dá vědět přímo ona.',
+    zaver: 'Kdyby s ním cokoli nebylo v pořádku, odpovězte na tento e-mail.',
+    sledovani: { nadpis: 'Sledování zásilky', cislo: 'Číslo zásilky', odkaz: 'Sledovat zásilku' },
+  },
+  en: {
+    nadpis: 'Your piece is on its way', objednavka: 'Order', pozdrav: 'Hello,',
+    uvod: 'the piece you had us knit for you is finished and Packeta has already picked it up. They will let you know about the delivery themselves.',
+    zaver: 'If anything is wrong with it, please reply to this e-mail.',
+    sledovani: { nadpis: 'Parcel tracking', cislo: 'Parcel number', odkaz: 'Track the parcel' },
+  },
+};
+
+/**
+ * Předmět a tělo e-mailu zákazníkovi, že dopravce převzal balík s jeho kusem.
+ * Čistá funkce, odesílá sendKusNaCeste(). Kdo ho upletl, v něm není.
+ * objednavka: { cislo }; zasilka = číslo zásilky, jak se ukazuje.
+ */
+export function emailKusNaCeste({ brand, issuer = {}, objednavka, jazyk: chce, zasilka }) {
+  const jazyk = jazykNabidky(chce);
+  const t = TEXTY_NA_CESTE[jazyk];
+  const cislo = `${t.objednavka} ${objednavka.cislo}`;
+  const html = emailShell({
+    brand, issuer, title: t.nadpis,
+    bannerHtml: banner({ tone: 'green', icon: '📦', title: t.nadpis, subtitle: cislo }),
+    body: `
+        <p style="font-size:15px;color:#334155;margin:0 0 12px">${esc(t.pozdrav)}</p>
+        <p style="font-size:14px;color:#334155;line-height:1.6;margin:0 0 20px">${esc(t.uvod)}</p>
+        ${trackingBlock(brand, zasilka, packetaTrackingUrl(zasilka).replace('/cs/', `/${jazyk}/`), t.sledovani)}
+        <p style="font-size:14px;color:#334155;line-height:1.6;margin:0">${esc(t.zaver)}</p>`,
+  });
+  return {
+    subject: `${t.nadpis} (${t.objednavka.toLowerCase()} ${objednavka.cislo})`,
+    html: jazyk === 'cs' ? html : html.replace('<html lang="cs">', `<html lang="${jazyk}">`),
+  };
+}
+
+/**
+ * Parametry pro deliver() u e-mailu, že je kus na cestě. Čistá funkce kvůli testům.
+ * Jen za značku e-shopu a na jedinou adresu, odpověď jde obchodu.
+ */
+export function zpravaKusNaCeste({ brand, objednavka, idempotencyKey, ...obsah }) {
+  if (!brand?.email_from_address) throw new Error('Kus na cestě: chybí značka e-shopu');
+  const replyTo = brandReplyTo(brand);
+  if (!replyTo) throw new Error('Kus na cestě: e-shop nemá adresu pro odpovědi');
+  const prijemci = rozdelAdresy(objednavka?.email);
+  if (prijemci.length !== 1) throw new Error('E-mail o kusu na cestě jde vždy na jedinou adresu');
+  return {
+    audience: 'customer', from: brandSender(brand), replyTo, to: prijemci[0],
+    ...emailKusNaCeste({ brand, objednavka, ...obsah }), idempotencyKey,
+  };
+}
+
+/** Pošle zákazníkovi, že je jeho kus na cestě (zpravaKusNaCeste). */
+export const sendKusNaCeste = (zprava) => deliver(zpravaKusNaCeste(zprava));
+
 // ── Pletařky (src/pletarky-rozeslani.js) ─────────────────────
 
 /**
