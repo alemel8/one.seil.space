@@ -33,6 +33,7 @@ import { nactiEkonomikuObjednavky } from '../src/ekonomika-objednavky.js';
 import { financePoZdrojich, naklady } from '../src/finance.js';
 import { fakturyKNahrani, stavNahrani } from '../src/gdrive-nahravani.js';
 import { bezOdmeny, priraditFakturu, uzVyplaceno, zapsatPlatbu, zrusitOdmenu } from '../src/pletarky-odmeny.js';
+import { varSymbol } from '../src/pohoda-uctovani.js';
 import { dataFinanci, neuhrazeneFaktury } from '../src/prehled-domu.js';
 import invoicesRoutes from '../src/routes/invoices.js';
 import receiptsRoutes from '../src/routes/receipts.js';
@@ -374,10 +375,10 @@ describe('odměna v účetnictví', { skip: PRESKOCIT }, () => {
         assert.equal(hodnota(xml, /<typ:company>(.*)<\/typ:company>/), VXML.jmeno, druh);
         doklady[druh] = { id, xml, dokladId: o.receipt_id ?? o.invoice_id };
       }
-      // Účtenka, která u odměny není, má symbol dál ze svého čísla.
-      const paragon = await od.uctenka({ number: 'P-270001', payment_method: 'Karta' });
+      // Účtenka, která u odměny není, má náhradní symbol z interního čísla (98…).
+      const paragon = await od.uctenka({ number: 'P-270001', payment_method: 'Karta', internal_number: `UC26-7${od.r}` });
       const { doklady: [xmlParagonu] } = await exportuj('uctenky', paragon.id);
-      assert.deepEqual([hodnota(xmlParagonu, /<inv:symVar>([^<]*)</), hodnota(xmlParagonu, /<inv:originalDocument>([^<]*)</)], ['270001', 'P-270001']);
+      assert.deepEqual([hodnota(xmlParagonu, /<inv:symVar>([^<]*)</), hodnota(xmlParagonu, /<inv:originalDocument>([^<]*)</)], [varSymbol({ _type: 'receipt', internal_number: `UC26-7${od.r}` }), 'P-270001']);
       const { xml } = doklady['prijate-faktury'];
       assert.deepEqual([hodnota(xml, /<typ:street>(.*)<\/typ:street>/), hodnota(xml, /<typ:city>(.*)<\/typ:city>/)], [VXML.ulice, VXML.mesto]);
 
@@ -414,7 +415,7 @@ describe('odměna v účetnictví', { skip: PRESKOCIT }, () => {
         const [nase] = doklady.filter((xml) => xml.includes(o.cislo));
         const [cizi] = doklady.filter((xml) => !xml.includes(o.cislo));
         assert.deepEqual(zkratky(nase), zkratky(cizi), druh);
-        assert.deepEqual(zkratky(nase), [firma.predkontace || null, null], druh);
+        assert.deepEqual(zkratky(nase), [druh === 'uctenky' ? null : firma.predkontace || null, 'bez'], druh);
       }
     });
   });

@@ -185,9 +185,9 @@ describe('doklad k odměně v účetnictví', { skip: PRESKOCIT }, () => {
       const pred = await radek(id);
       const json = await uloz(id, { pohoda_cleneni_dph: 'x'.repeat(30) }, { html: false });
       assert.deepEqual([json.status, await json.json()], [200, { id }]);
-      assert.deepEqual(await zmeneno(id, pred), { pohoda_cleneni_dph: 'x'.repeat(20) });
+      assert.deepEqual(await zmeneno(id, pred), { pohoda_cleneni_dph: 'x'.repeat(19) });
       assert.equal(kam(await uloz(id, { notes: '' })), await adresa(id, '?saved=1'));
-      assert.deepEqual(await zmeneno(id, pred), { notes: null, pohoda_cleneni_dph: 'x'.repeat(20) });
+      assert.deepEqual(await zmeneno(id, pred), { notes: null, pohoda_cleneni_dph: 'x'.repeat(19) });
     });
 
     test('Storno ani jiný stav uložením nejde a nezapíše se nic', async () => {

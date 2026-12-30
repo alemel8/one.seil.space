@@ -136,7 +136,7 @@ describe('odměny', { skip: PRESKOCIT }, () => {
       const o = await od.odmena(vysledek.id);
       assert.deepEqual(vysledek, { ok: true, id: Number(o.id), publicId: o.public_id, cislo });
 
-      const vs = `99${cislo.replace(/\D/g, '')}`;
+      const vs = `97${cislo.replace(/\D/g, '')}`;
       const { id, public_id: _, created_at: __, receipt_id: uctenkaId, ...radek } = o;
       assert.deepEqual(radek, {
         shop_id: shop.id, contact_id: x.pl.contact_id, pletarka_id: x.pl.id, osloveni_id: String(x.o), poptavka_id: x.p.id, poptavka_cislo: x.p.cislo,
@@ -459,7 +459,7 @@ describe('odměny', { skip: PRESKOCIT }, () => {
         await sql`INSERT INTO interni_rady (druh, rok, posledni) VALUES ('OD', 52, 998)`;
         const cisla = [];
         for (let i = 0; i < 3; i++) cisla.push(await od.odmena((await od.schval(await od.zakazka(shop), { now })).id));
-        assert.deepEqual(cisla.map((o) => [o.cislo, o.vs]), [['OD52-0999', '99520999'], ['OD52-1000', '99521000'], ['OD52-1001', '99521001']]);
+        assert.deepEqual(cisla.map((o) => [o.cislo, o.vs]), [['OD52-0999', '97520999'], ['OD52-1000', '97521000'], ['OD52-1001', '97521001']]);
       });
     });
 

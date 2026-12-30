@@ -80,11 +80,11 @@ describe('nastavení odměn pletařkám u e-shopu', { skip: PRESKOCIT }, () => {
     assert.deepEqual(Object.fromEntries(POLE.map((p) => [p, h[p]])), PRAZDNE);
   });
 
-  test('uloží se upravené: odkaz bez lomítka, e-mail malými písmeny, zkratky na 20 znaků', async () => {
+  test('uloží se upravené: odkaz bez lomítka, e-mail malými písmeny, zkratky na 19 znaků', async () => {
     assert.equal(await uloz({
       penezenka_odkaz: ` ${WEB}/muj-ucet/penezenka/ `, faktury_email: ' Faktury@Pletarky-Test.cz ', odmeny_predkontace: ' 5Od ', odmeny_cleneni_dph: 'x'.repeat(25),
     }), ulozeno());
-    const dobre = { penezenka_odkaz: `${WEB}/muj-ucet/penezenka`, faktury_email: 'faktury@pletarky-test.cz', odmeny_predkontace: '5Od', odmeny_cleneni_dph: 'x'.repeat(20) };
+    const dobre = { penezenka_odkaz: `${WEB}/muj-ucet/penezenka`, faktury_email: 'faktury@pletarky-test.cz', odmeny_predkontace: '5Od', odmeny_cleneni_dph: 'x'.repeat(19) };
     assert.deepEqual(await nastaveni(), { ...dobre, uchovani_mesicu: 12 });
     const html = await stranka();
     for (const text of Object.values(dobre)) assert.ok(html.includes(text), text);

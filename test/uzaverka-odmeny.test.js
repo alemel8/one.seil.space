@@ -80,7 +80,7 @@ describe('odměny v uzávěrce', { skip: PRESKOCIT }, () => {
     const ico = noveIco();
     const x = await od.zakazka(shop, { profil: { ico, platce_dph: true }, udaje: { narozeni: null }, osloveni: { cena_prace: 10000, ...smlouva({ cena: 10000, pletarkaPlatceDph: true }) } });
     const f = await od.faktura({
-      number: `FP-${mesic}-${ico}`, supplier_number: '', supplier_ico: ico, supplier_dic: `CZ${ico}`, amount: 10000, vat_amount: 2100, total_amount: 12100,
+      number: `FP-${mesic}-${ico}`, supplier_number: '', supplier_ico: ico, supplier_dic: `CZ${ico}`, amount: 10000, vat_amount: 2100, total_amount: 12100, pohoda_predkontace: '5ODM',
       issue_date: `${mesic}-04`, taxable_date: `${mesic}-03`, ...sloupce,
     });
     ok(await priraditFakturu(sql, { osloveniId: x.o, invoiceId: f.id, now: kdyV(mesic) }));
@@ -130,12 +130,13 @@ describe('odměny v uzávěrce', { skip: PRESKOCIT }, () => {
     const bezna = await od.faktura({ supplier: `Obyčejná ${od.r}`, supplier_ico: noveIco(), issue_date: `${mesic}-06` });
     const { doklady, public_id: soubor } = await uzavri(mesic);
     const vybrane = await exportuj({ uctenky: [doklad.receipt_id, paragon.id], 'prijate-faktury': [vyuctovani.invoice_id, bezna.id] });
-    assert.deepEqual([...doklady.keys()].sort(), [doklad.cislo, vyuctovani.cislo, paragon.number, bezna.number].sort());
+    assert.deepEqual([...doklady.keys()].sort(), [doklad.cislo, vyuctovani.cislo, paragon.number, bezna.supplier_number].sort());
     for (const [cislo, xml] of doklady) assert.equal(xml, vybrane.get(cislo), cislo);
 
-    // Platí se pod symbolem odměny, u běžné účtenky je to dál její číslo.
+    // Platí se pod symbolem odměny, běžná účtenka má náhradní symbol z interního čísla.
     assert.match(doklad.vs, /^97\d+$/);
-    assert.deepEqual([symbol(doklady.get(doklad.cislo)), symbol(doklady.get(vyuctovani.cislo)), symbol(doklady.get(paragon.number))], [doklad.vs, vyuctovani.vs, `${rok}0201`]);
+    assert.deepEqual([doklad, vyuctovani].map((o) => symbol(doklady.get(o.cislo))), [doklad.vs, vyuctovani.vs]);
+    assert.match(symbol(doklady.get(paragon.number)), /^98\d+$/);
     for (const { cislo } of [doklad, vyuctovani]) assert.deepEqual(zkratky(doklady.get(cislo)), ['5ODM', 'PNodm'], cislo);
 
     // Jméno, částka a symbol patří k uzávěrce i bez práva na Odměny, PDF s datem narození ne.
@@ -169,8 +170,8 @@ describe('odměny v uzávěrce', { skip: PRESKOCIT }, () => {
     for (const [cislo, xml] of doklady) assert.equal(xml, vybrane.get(cislo), cislo);
     for (const { cislo } of [sVzorem, jeji]) assert.deepEqual(zkratky(doklady.get(cislo)), ['5ODM', 'PNodm'], cislo);
     assert.deepEqual(zkratky(doklady.get(prazdne.cislo)), ['11Fp', 'PN11'], 'bez zkratek v nastavení jde jako ostatní doklady téže pletařky');
-    assert.deepEqual(zkratky(doklady.get(priza.number)), ['11Fp', 'PN11'], 'její jiná faktura se učí od účetní, ne od odměny');
-    assert.deepEqual(zkratky(doklady.get(cizi.number)), zkratky(doklady.get(nesouvisi.number)), 'cizí dodavatel se nic nenaučil');
+    assert.deepEqual(zkratky(doklady.get(priza.supplier_number)), ['11Fp', 'PN11'], 'její jiná faktura se učí od účetní, ne od odměny');
+    assert.deepEqual(zkratky(doklady.get(cizi.supplier_number)), zkratky(doklady.get(nesouvisi.supplier_number)), 'cizí dodavatel se nic nenaučil');
   });
 
   test('zrušená odměna: před uzávěrkou v souboru není, po ní se ohlásí a nový doklad jde do dalšího souboru', async () => {

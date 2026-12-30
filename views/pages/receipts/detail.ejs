@@ -181,7 +181,7 @@
         </div>
         <datalist id="rdAcList"></datalist>
         <% if (nasDoklad) { %>
-        <%- include('../../includes/pole', { pole: { label: 'Členění DPH v POHODĚ', name: 'pohoda_cleneni_dph', value: receipt.pohoda_cleneni_dph, tridaHodnoty: 'pole-mono', maxlength: 20, placeholder: 'např. bez', autocomplete: 'off' } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Členění DPH v POHODĚ', name: 'pohoda_cleneni_dph', value: receipt.pohoda_cleneni_dph, tridaHodnoty: 'pole-mono', maxlength: 19, placeholder: 'např. bez', autocomplete: 'off' } }) %>
         <% } %>
 
         <%- include('../../includes/upravit', { paticka: true, formular: 'formUctenka', urlZpet }) %>

@@ -160,11 +160,12 @@ export const bezPredkontace = (d, nastaveni = {}) => !vlastniPredkontace(d)
  * patří. Faktura ze zahraničí do něj sama nejde, její daň nesou interní doklady
  * (src/samovymereni.js). UDA4 a UDA5 určují oddíl kontrolního hlášení napevno: do
  * 10 000 Kč patří do A.5, správně ho podle částky a DIČ vybere UD. Prázdné zůstane
- * jen u vydaného dokladu bez DPH, tam rozhoduje účetní.
+ * jen u vydaného dokladu bez DPH, tam rozhoduje účetní. Účtenka má vlastní zkratku
+ * jen jako Doklad o odměně pletařky (migrace 115).
  */
 export function cleneni(d) {
   const odpocet = sDph(d) && isVatDeductible(d);
-  if (jeUctenka(d)) return !odpocet ? 'bez' : isCashReceipt(d) && !nadLimit(d) ? 'PDzjed' : 'PD';
+  if (jeUctenka(d)) return d.pohoda_cleneni_dph || (!odpocet ? 'bez' : isCashReceipt(d) && !nadLimit(d) ? 'PDzjed' : 'PD');
   if (d.type === 'received') {
     return d.pohoda_cleneni_dph || (isVatDeductible(d) ? d._vzor?.cleneni : '') || (odpocet ? 'PD' : 'bez');
   }

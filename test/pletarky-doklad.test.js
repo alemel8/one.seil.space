@@ -241,7 +241,7 @@ describe('dokončení dokladu', { skip: PRESKOCIT }, () => {
     assert.deepEqual(issuer, firma ?? {});
     assert.deepEqual(zbytek, { smlouva: { potvrzena: den(-40) }, ucetKonec: '5399/0800', schvalil: 'Olga Obsluhová, 10. 3. 2027 v 11:00' });
     assert.deepEqual([odmena.cislo, odmena.vs, odmena.castka, odmena.poptavka_cislo, odmena.predano, odmena.vystaveno, odmena.splatnost, odmena.prijemce.jmeno, odmena.prijemce.ucet],
-      [cislo, `99${cislo.replace(/\D/g, '')}`, '800.00', x.p.cislo, den(-20), DNES, DNES, UDAJE.jmeno, UDAJE.ucet]);
+      [cislo, `97${cislo.replace(/\D/g, '')}`, '800.00', x.p.cislo, den(-20), DNES, DNES, UDAJE.jmeno, UDAJE.ucet]);
     // Doklad z nich jde složit a nic z toho, co na něj nepatří, v něm není.
     const html = await renderOdmenaHtml(s.tvorba[0]);
     for (const tajne of [UDAJE.ucet, UDAJE.iban, 'Jiná Osoba']) assert.ok(!html.includes(tajne));
