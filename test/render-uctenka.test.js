@@ -16,7 +16,7 @@ import { vykresliStranku, zkontrolujDetail } from './pomocnici/render.js';
 import { BASE, PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
 import { verejna } from './pomocnici/verejne.js';
 import { STATUSES, CATEGORIES, NO_VAT_CATEGORIES } from '../src/routes/receipts.js';
-import { PAYMENT_METHODS } from '../src/pohoda.js';
+import { PAYMENT_METHODS } from '../src/pohoda-uctovani.js';
 
 const receipt = {
   id: 42, number: 'U-0042', vendor: 'Papírnictví <b>Kudrna</b>', vendor_ico: '12345678',

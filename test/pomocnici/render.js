@@ -92,7 +92,7 @@ export function hodnotyFormulare(html, formular) {
   for (const m of html.matchAll(/<(input|select|textarea)\b([^>]*)>(?:([\s\S]*?)<\/\1>)?/g)) {
     const [, znacka, attr] = m;
     const vnitrek = znacka === 'input' ? '' : m[3] ?? '';
-    const name = /\bname="([^"]*)"/.exec(attr)?.[1];
+    const name = dekoduj(/\bname="([^"]*)"/.exec(attr)?.[1] ?? '');
     if (!name) continue;
     const cil = /\bform="([^"]*)"/.exec(attr)?.[1];
     if (!(cil ? cil === formular : (m.index > zacatek && m.index < konec))) continue;

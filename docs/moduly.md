@@ -423,9 +423,9 @@ z detailu dobropisu, platba převodem nebo QR převodem z účtu firmy.
   dokladem, důvodem a datem uskutečnění opravy (`taxable_date`), bez platebních
   instrukcí a QR.
 - **POHODA:** export vydaných faktur bere i dobropisy jako `issuedCorrectiveTax`
-  (vydaný opravný daňový doklad CZ) se zápornými položkami, `symPar` = VS
-  opravované faktury, datem opravy v `dateTax` a pozdějším z data opravy
-  a vystavení v `dateApplicationVAT` (§ 42 odst. 6 ZDPH). Před
+  (vydaný opravný daňový doklad CZ) se záporným souhrnem, `symPar` = VS
+  opravované faktury, datem opravy v `dateTax` a `dateKHDPH` a pozdějším z data
+  opravy a vystavení v `dateApplicationVAT` (§ 42 odst. 6 ZDPH). Před
   ostrým použitím ověřit zkušebním importem.
 - **Přehledy tržeb** (Finanční přehled, domovská stránka, přehled CRM, ziskovost
   a fakturace projektu, cash flow) počítají vydané faktury snížené o platné
@@ -462,32 +462,41 @@ Výchozí je předchozí měsíc.
 
 - **Co nese:** vydané faktury, doklady k přijaté platbě, dobropisy, přijaté
   faktury a dobropisy, účtenky (hotovost do Pokladny, ostatní do Ostatních
-  závazků). Měsíc určuje DUZP, u dobropisu pozdější z opravy a vystavení, u účtenky
-  její datum. Storno a doklady, které už v POHODĚ jsou, se vynechají.
-- **Co nenese:** zálohové faktury, interní doklady a pohyby v bance. DPH neovlivní
-  a bez předkontací účetní by se zaúčtovaly špatně.
-- **Opozdilé doklady** z posledních tří měsíců jdou taky. Přijatá faktura uplatní
-  odpočet, ze zahraničí celé samovyměření, v měsíci uzávěrky (`dateTax`), do
+  závazků), po zapnutí v nastavení i interní doklady Vyměření DPH. Měsíc určuje
+  DUZP, u dobropisu pozdější z opravy a vystavení, u účtenky její datum. Storno
+  a doklady označené V POHODĚ nebo Odesláno se vynechají. Účtenku, kterou účetní
+  zadala ručně, One SEIL nepozná.
+- **Co nenese:** zálohové faktury, interní doklady výplat a pohyby v bance. DPH
+  neovlivní a bez předkontací účetní by se zaúčtovaly špatně.
+- **Opozdilé doklady** z posledních tří měsíců jdou taky. Přijatá faktura a účtenka
+  uplatní odpočet, ze zahraničí celé samovyměření, v měsíci uzávěrky (`dateTax`), do
   hlášení jde s původním DUZP (`dateKHDPH`) a v přehledech toho měsíce zůstane
   i po odeslání. Vydaná a přijatá bez odpočtu zůstávají ve svém měsíci a stránka
   upozorní na dodatečné přiznání.
 - **Kontroly** mají úroveň chyba (soubor vznikne jen s potvrzením) a varování:
-  DIČ a číslo dokladu nad 10 000 Kč (cizí měna po přepočtu), součty, DUZP,
-  odpočet cizí DPH, zahraniční dodavatel bez státu nebo DIČ (odkaz vede na jeho
-  firmu, když do dokladu údaje propíše, jinak na doklad), zaplacené objednávky
-  bez faktury, storna bez dobropisu, nevrácené peníze, nespárované pohyby
+  DIČ a číslo dokladu nad 10 000 Kč (cizí měna po přepočtu), součty, sazba DPH,
+  částka mimo DPH, DUZP, odpočet cizí DPH, předkontace, která chybí nebo je jen odhad
+  (posledních pět faktur dodavatele ji nemá stejnou), členění, které
+  faktuře s odpočtem zavře přiznání, zahraniční dodavatel bez státu nebo DIČ (odkaz
+  vede na jeho firmu, když do dokladu údaje propíše, jinak na doklad), zaplacené
+  objednávky bez faktury, storna bez dobropisu, nevrácené peníze, přijaté platby bez
+  dokladu (jednotlivě, může k nim chybět DPH na výstupu), počet odchozích bez dokladu
   a doklady změněné po odeslání. Samo doplněné DIČ se jako změna hlásí jen
   u dokladu, který ho v kontrolním hlášení potřebuje: s odpočtem nad 10 000 Kč
   a u každého, který patří k samovyměření, nebo k němu patřil při odeslání.
 - **Samovyměření DPH ze zahraničí** (`src/samovymereni.js`): přijaté faktury od
   zahraničních dodavatelů bez DPH (Google, Meta, Twilio, Anthropic). Daň z nich
   přiznává SEIL a zároveň si ji odečte, v kontrolním hlášení jsou všechny v části
-  A.2. Do POHODY jdou mimo přiznání a účetní k nim daň doplní průvodcem Záznam →
-  Operace → Vyměření DPH. Karta na stránce je jeho seznam: základ v Kč kurzem ČNB,
-  daň, řádky přiznání a zkratky členění. Zůstává i po vytvoření souboru, protože
-  se vyměřuje až po importu. Počítá se službami; zboží a osvobozené služby
-  zařadí účetní. Interní doklady o vyměření One SEIL neposílá: POHODA
-  by k nim z XML neměla vazbu na fakturu a daň by šla vyměřit dvakrát.
+  A.2. Do POHODY jdou mimo přiznání a daň k nim nesou dva interní doklady,
+  přiznání a odpočet. Buď je účetní vyrobí průvodcem Záznam → Operace → Vyměření
+  DPH, nebo jdou v souboru (Nastavení firmy → Export do POHODY → Vyměření DPH ze
+  zahraničí, výchozí vypnuto). Nikdy obojí, POHODA k nim z XML nemá vazbu na fakturu
+  a daň by byla v přiznání dvakrát. Karta na stránce je seznam: základ v Kč, daň,
+  řádky přiznání, zkratky členění a poznámka „v souboru“ u faktur, které vyměřil
+  soubor. Ostatní zůstanou na účetní: chybí jim stát, DIČ nebo kurz, jsou bez
+  odpočtu, mají vlastní členění, nebo odešly ručním exportem. Karta zůstává i po
+  vytvoření souboru, poznámka se pak řídí uloženým XML. Počítá se službami; zboží
+  a osvobozené služby zařadí účetní.
 - **Vytvoření** soubor uloží a doklady označí `pohoda_exported_at`. Stáhnout jde
   kdykoli znovu beze změny. Další soubor téhož měsíce nese jen nové doklady.
   Zrušení vrátí doklady mezi neodeslané, patří jen k souboru, který v POHODĚ není.
@@ -773,17 +782,41 @@ přesměrování zpět na detail, ostatní klienti JSON. Modal na tuhle routu ne
 
 ---
 
-## Export do POHODY (`src/pohoda.js`)
+## Export do POHODY (`src/pohoda.js`, `src/pohoda-uctovani.js`)
 
-Jeden generátor obsluhuje všechny doklady; balíček `dat:dataPack` nese IČO
-účetní jednotky z Nastavení firmy (záložka Základní údaje), bez něj POHODA import odmítne.
+Jeden generátor obsluhuje uzávěrku i ruční export ze seznamů, týž doklad se proto
+oběma cestami účtuje stejně. Jen v uzávěrce uplatní opozdilý přijatý doklad odpočet
+v jejím měsíci (ručním exportem zůstane v původním, i když je přiznání podané)
+a jen ona posílá Vyměření DPH. `src/pohoda-uctovani.js` určuje, jak se doklad
+účtuje (částky podle sazeb, předkontace, členění, středisko, symboly, text),
+`src/pohoda-doklady.js` k němu z databáze doplní položky, platbu, objednávku
+a vzor, `src/pohoda.js` z toho složí XML. Pravidla jsou odečtená z účetní jednotky
+SEILu (prosinec 2026). Balíček nese IČO z Nastavení firmy (záložka Základní údaje),
+bez něj POHODA import odmítne.
 
 | Doklad | Agenda v POHODĚ | Element |
 |---|---|---|
 | Vydaná faktura | Vydané faktury | `inv:invoice` / `issuedInvoice` |
+| Dobropis | Vydané faktury | `inv:invoice` / `issuedCorrectiveTax` |
 | Přijatá faktura | Přijaté faktury | `inv:invoice` / `receivedInvoice` |
+| Přijatý dobropis | Přijaté faktury | `inv:invoice` / `receivedCorrectiveTax` |
 | Účtenka placená hotově | Pokladna (výdaj) | `vou:voucher` / `expense` |
 | Účtenka placená kartou nebo převodem | Ostatní závazky | `inv:invoice` / `commitment` |
+| Vyměření DPH ze zahraničí (volitelně) | Interní doklady | `int:intDoc`, dva k faktuře |
+
+**Doklad jde bez položek.** U dokladu s položkami POHODA částky ze souhrnu nečte
+a počítá množství × jednotková cena, DPH po řádcích zaokrouhlí sama. Bez položek
+převezme součty podle sazeb na haléř (`rozpad()`). Rozpis položek vydaného dokladu
+nese interní poznámka. Zbytek do celkové částky (zaokrouhlení paragonu, platby mobilem na
+faktuře operátora) jde do nulové sazby.
+
+**Kontrola duplicity dávek.** Každý doklad má v balíčku stálé id a balíček pro
+všechny exporty stejné (`one-seil-space`). Když má účetní v průvodci importem
+zatrženou volbu Kontrola duplicity dávek, POHODA doklad, který tak už přišel,
+přeskočí. Pamatuje si i smazané; vrátit je jde s vypnutou volbou. Doklad zadaný
+přímo v POHODĚ nepozná, ani účtenku, které se změnila úhrada mezi hotovostí
+a kartou (jde do jiné agendy a má jiné id). Po exportu se zapíše `pohoda_exported_at`, export bez
+výběru bere jen neodeslané a hromadná lišta na odeslané upozorní.
 
 **Kartou zaplacená účtenka do pokladny nepatří** – peníze odešly z účtu, ne
 z pokladní hotovosti. Účetní takové doklady z pokladny ručně vyhazovala
@@ -792,63 +825,79 @@ a zakládala mezi ostatní závazky, tak to dělá export rovnou za ni. Rozřaze
 
 **Evidenční čísla přijatých dokladů přiděluje POHODA** z vlastních číselných
 řad. Kdybychom poslali `numberRequested` s cizím číslem, import padne na
-duplicitě. Číslo od dodavatele proto jde do `originalDocument` (pole *Doklad*)
-a jeho číslice do `symVar`, aby se dala spárovat platba. U vydaných faktur
-je naopak autoritou naše řada, takže číslo posíláme.
+duplicitě. Číslo od dodavatele proto jde do `originalDocument` (pole *Doklad*).
+U vydaných faktur je naopak autoritou naše řada, takže číslo posíláme.
+
+**Variabilní symbol** (`varSymbol()`) je ten, pod kterým platba v bance opravdu je:
+u objednávky e-shopu číslo objednávky, u domén číslo zálohy. Bez spárované platby
+číslice čísla faktury. Účtenka a faktura, jejíž číslo symbol nedá nebo by se
+opakoval (zahraniční dodavatelé, „JLYTYMPZ-2026-12“), dostane náhradní z interního
+čísla: PF26-0181 → 99260181, UC26-0014 → 98260014. Párový symbol vydané faktury je
+její číslo, dobropis má číslo opravované.
 
 **`dateTax` vydané faktury je `taxable_date`**, ne datum vystavení – do přiznání
 musí jít tentýž DUZP, který tiskne PDF (karta zaplacená 30. 9. s fakturou
 z 7. 10. patří do září). Bez `taxable_date` (starší a ruční doklady) zůstává
-datum vystavení. `date` a `dateAccounting` nesou dál datum vystavení.
+datum vystavení. `date` nese datum vystavení. Účetní případ (`dateAccounting`) je
+v den plnění, u objednávky placené předem v den vystavení, protože zboží odchází až
+po platbě. Dobírka má DUZP v den vystavení faktury: odeslaná 30. 12. s fakturou z ledna
+patří do ledna, do prosince jen po přepsání DUZP na faktuře.
 
-**Bez nároku na odpočet DPH** (`vat_deductible = false`, u kategorie
-Reprezentace vynuceně – § 72 odst. 4 ZDPH) jde do balíčku celá částka včetně
-DPH jako `priceNone`, bez `dateTax` a s členěním DPH `nonSubsume`
-(„Nezahrnovat do DPH“). Předkontaci takového dokladu lze přebít nastavením
-*Předkontace bez nároku na odpočet DPH* (typicky 513).
+**Předkontace** (`predkontace()`) je zkratka z dokladu (`pohoda_predkontace`,
+migrace 050, nebo zkratka v poli MD, číslo účtu ne), pak:
 
-**Přijatá faktura ze zahraničí bez DPH** (`kSamovymereni`) jde bez zkratky
-z POHODY taky jako `nonSubsume`: sama daň nenese, tu mají až interní doklady
-o vyměření (viz Uzávěrka pro POHODU). Zahraničního dodavatele pozná stát nebo
-předpona DIČ, a když nerozhodnou, u dodavatele bez českého IČO cizí měna nebo
-DIČ s cizí předponou v neplatném tvaru (překlep). Stát jde do XML jako kód ISO
-(`src/staty.js` zná české i anglické názvy). DIČ dodavatele se posílá, jen když
+- účtenka podle kategorie z Nastavení firmy, zvlášť pro Ostatní závazky a pro
+  Pokladnu (`pohoda_predkontace_uctenek`, migrace 122),
+- faktura ze vzoru partnera, doklad k přijaté platbě z vlastního nastavení,
+- výchozí z Nastavení firmy, jinak prázdná.
+
+Zkratka platí v POHODĚ jen ve své agendě: palivo je v Ostatních závazcích `PHM`,
+v Pokladně `10Pv` a v Přijatých fakturách `11p`. Prázdnou nahradí POHODA svou výchozí
+předkontací (závazek nechá nezaúčtovaný), uzávěrka takové doklady hlásí. Neznámou
+nahradí taky, ale napíše to jen do protokolu importu (upozornění 601 a 603).
+
+**Členění DPH** (`cleneni()`) jde vždy zkratkou: z dokladu, ze vzoru, jinak `UD`
+u vydaných s DPH, `PD` u přijatých s odpočtem, `PDzjed` u hotovostní účtenky do
+10 000 Kč a `bez` u dokladu bez odpočtu (vynuceně Reprezentace, § 72 ZDPH,
+a Stravné, tak ho vede účetní) a u faktury ze zahraničí. `UDA4` a `UDA5` určují oddíl kontrolního
+hlášení napevno, do 10 000 Kč je nahradí `UD`. Vydaný doklad bez DPH členění
+nedostane, uzávěrka na něj upozorní.
+
+**Středisko** se vyplní podle IČO partnera (LASVIT, TOP Distribution).
+
+**Přijatá faktura ze zahraničí bez DPH** (`kSamovymereni`) sama daň nenese, tu mají
+až interní doklady o vyměření (viz Uzávěrka pro POHODU). Zahraničního dodavatele
+pozná stát nebo předpona DIČ, a když nerozhodnou, u dodavatele bez českého IČO cizí
+měna nebo DIČ s cizí předponou v neplatném tvaru (překlep). Stát jde do XML jako kód
+ISO (`src/staty.js` zná české i anglické názvy). DIČ dodavatele se posílá, jen když
 má tvar pro kontrolní hlášení (`dicDoHlaseni`: české nebo z EU, ne „neplátce“,
 číslo OSS „EU…“ ani britské).
-
-Doklady ve stavu Storno se do balíčku nedostanou. Po exportu se zapíše
-`pohoda_exported_at` – seznam pak u dokladu ukáže datum a hromadná lišta
-varuje, že opakovaný import doklad v POHODĚ založí znovu.
-
-Předkontace se berou v pořadí: zkratka z POHODY na dokladu
-(`pohoda_predkontace`, migrace 050) → předkontace z dokladu (`account_debit`)
-→ vzor z posledního dokladu téhož partnera → předkontace z Nastavení firmy
-(záložka Export do POHODY) → nic (POHODA nastaví „Nevím“). Členění DPH jde
-jako zkratka (`<typ:ids>bez</typ:ids>`) z dokladu nebo ze vzoru, bez ní jen
-`nonSubsume` u dokladu bez nároku na odpočet a u faktury ze zahraničí bez DPH.
 
 **Vzor partnera** (`src/pohoda-vzor.js`): zkratky předkontace a členění DPH
 doplňuje k dokladům import exportu z POHODY. Doklad bez nich je při exportu
 převezme z nejnovějšího dokladu téhož dodavatele nebo odběratele: podle IČO,
 jinak podle názvu, kde stačí, že jeden začíná druhým („Anthropic, PBC“
 a „Anthropic, PBC @anthropic548…“), a u přijatých podle předpony čísla ze
-Stripe (`IM69EW9T-0034`). Členění se převezme, jen když oba doklady DPH mají,
-nebo oba nemají, a faktuře ze zahraničí bez DPH jen „bez“ nebo PN (členění pro
-odpočet patří až na interní doklad o vyměření). Vzor se k dokladu neukládá; detail
-přijaté faktury ukáže zkratky, které z něj export vezme.
+Stripe (`IM69EW9T-0034`). Přednost má doklad pro týž e-shop a u vydaných z téže
+řady: TOP Distribution prodává tonery (7Fp) a pronajímá auto (operativni). Členění
+se převezme, jen když oba doklady DPH mají, nebo oba nemají, a faktuře ze zahraničí
+bez DPH jen „bez“ nebo PN (členění pro odpočet patří až na interní doklad
+o vyměření). Vzor se k dokladu neukládá; detail přijaté faktury ukáže zkratky, které
+z něj export vezme.
 
-**Doklad v cizí měně** jde s částkami v té měně (`inv:foreignCurrency`
-v položkách i v souhrnu, bez `homeCurrency`). Kurz a koruny doplní POHODA ze
-svého kurzovního lístku, tedy kurzem ČNB z předchozího pracovního dne, jako
-u dokladů, které účetní zadala ručně. Do listopadu 2026 export posílal částky
-v `homeCurrency` a jen značku měny, POHODA je ignorovala a doklady založila
-s nulou.
+**Doklad v cizí měně** jde s částkami v té měně (`inv:foreignCurrency`), jedna
+položka za každou sazbu a bez `homeCurrency`. Koruny dopočítá POHODA, poslané by
+ignorovala a doklad založila s nulou. Kurz se posílá (`_kurz` z `czkSql()`): ČNB
+z předchozího pracovního dne před DUZP, stejný má POHODA ve svém lístku. Bez něj by
+u opozdilé faktury mohla vzít kurz dne, kdy se uplatní odpočet.
+
+Doklady ve stavu Storno se do balíčku nedostanou.
 
 **Zpětný import** (`scripts/import-faktury-xlsx.js`): doklad, který do POHODY
 poslal tento export (`pohoda_exported_at`), najde podle pole *Doklad*, převezme
 číslo POHODY, předkontaci a členění a ostatní údaje nechá. Když ho POHODA má
-s nulovou částkou, nepropojí ho a vypíše ho ke kontrole: v POHODĚ se smaže
-a vyexportuje znovu.
+s nulovou částkou, nepropojí ho a vypíše ho ke kontrole: v POHODĚ se smaže,
+vyexportuje znovu a naimportuje bez Kontroly duplicity dávek.
 
 ---
 

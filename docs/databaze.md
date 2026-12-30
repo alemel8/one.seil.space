@@ -1496,7 +1496,7 @@ IČO index nezná, hlídá ji aplikace, viz `docs/moduly.md`.
 | `shop_order_id` | TEXT → shop_orders | Propojení s objednávkou |
 | `shop_id` | INT → shops | E-shop dokladu: vydané z objednávky nebo řady e-shopu, přijaté pole E-shop na detailu (od migrace 078), nová přijatá podle dodavatele (`src/cil-prijate-faktury.js`). NULL = doklad SEILu, omezený rozsahem e-shopů ho nevidí |
 | `account_debit`, `account_credit` | TEXT | Předkontace (MD/D) |
-| `vat_deductible` | BOOL | Nárok na odpočet DPH (§ 72 odst. 4 ZDPH u reprezentace `FALSE`) |
+| `vat_deductible` | BOOL | Nárok na odpočet DPH (§ 72 ZDPH u reprezentace `FALSE`) |
 | `pohoda_exported_at` | TIMESTAMPTZ | Poslední export do POHODY (ochrana před duplicitou) |
 | `pdf_path` | TEXT | Cesta k vygenerovanému PDF |
 | `attachment_path` | TEXT | Doklad přijaté faktury v `data/media/` (viz `src/attachments.js`) |
@@ -1729,7 +1729,7 @@ interního dokladu `zapocet` a druh jeho řádku `dobropis`.
 | `description` | TEXT | |
 | `account_debit`, `account_credit` | TEXT | Předkontace |
 | `payment_method` | TEXT | Hotovost / Karta / Převodem – určuje agendu v POHODĚ |
-| `vat_deductible` | BOOL | Nárok na odpočet DPH; u reprezentace vždy `FALSE` |
+| `vat_deductible` | BOOL | Nárok na odpočet DPH; u reprezentace a stravného vždy `FALSE` |
 | `pohoda_exported_at` | TIMESTAMPTZ | Poslední export do POHODY (ochrana před duplicitou) |
 | `internal_number` | TEXT UNIQUE | Interní číslo `UC26-0001`, viz `interni_rady` |
 | `attachment_path` | TEXT | Foto / PDF dokladu v `data/media/` (viz `src/attachments.js`) |
@@ -1812,10 +1812,14 @@ Jeden řádek – údaje fakturující firmy.
 | `bank_account`, `bank_name`, `iban`, `swift` | TEXT | |
 | `vat_payer` | BOOL | Plátce DPH |
 | `invoice_note` | TEXT | Patička na fakturách |
-| `pohoda_cash_account` | TEXT | Název pokladny v POHODĚ (účtenky placené hotově) |
-| `pohoda_predkontace` | TEXT | Předkontace účtenek v pokladně |
-| `pohoda_predkontace_prijate` | TEXT | Předkontace přijatých faktur a ostatních závazků |
-| `pohoda_predkontace_repre` | TEXT | Předkontace dokladů bez nároku na odpočet DPH |
+| `pohoda_cash_account` | TEXT | Zkratka pokladny v POHODĚ (účtenky placené hotově) |
+| `pohoda_predkontace` | TEXT | Předkontace účtenek v pokladně, jejichž kategorie zkratku nemá |
+| `pohoda_predkontace_prijate` | TEXT | Výchozí předkontace přijatých faktur |
+| `pohoda_predkontace_vydane` | TEXT | Výchozí předkontace vydaných faktur a dobropisů (migrace 120) |
+| `pohoda_predkontace_zalohy` | TEXT | Předkontace dokladů k přijaté platbě a jejich dobropisů (migrace 120) |
+| `pohoda_predkontace_uctenek` | JSONB | Předkontace účtenek podle kategorie a agendy: `{"PHM": {"zavazek": "PHM", "pokladna": "10Pv"}}` (migrace 122) |
+| `pohoda_vymereni_dph` | BOOL | Posílat v XML interní doklady Vyměření DPH k fakturám ze zahraničí (migrace 122) |
+| `pohoda_predkontace_repre` | TEXT | Nepoužívá se, nahradily ji předkontace podle kategorie (migrace 122) |
 | `gdrive_root_folder_id` | TEXT | Kořenová složka pro import přijatých faktur |
 | `gdrive_vychozi_slozka` | TEXT | Složka, pro kterou je zapsaný výchozí stav v `gdrive_soubory` |
 | `gdrive_posledni_kontrola` | TIMESTAMPTZ | Poslední automatická kontrola složky |
