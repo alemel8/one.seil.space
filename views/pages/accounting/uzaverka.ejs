@@ -56,7 +56,7 @@
     <div class="card-body" style="font-size:13px;line-height:1.6;">
       <p style="margin:0 0 6px;" data-dph>DPH orientačně: na výstupu <strong><%= castka(p.dph.vystup) %> Kč</strong>, odpočet <strong><%= castka(p.dph.odpocet) %> Kč</strong>, <%= p.dph.rozdil >= 0 ? 'k úhradě' : 'nadměrný odpočet' %> <strong><%= castka(Math.abs(p.dph.rozdil)) %> Kč</strong>. Bez samovyměření DPH ze zahraničí, závazný je výpočet v POHODĚ.<% if (p.dph.bezKurzu) { %> Doklady bez kurzu ČNB nejsou započtené: <%= p.dph.bezKurzu %>.<% } %></p>
       <% if (p.mimo.zalohove || p.mimo.interni) { %>
-      <p style="margin:0;color:var(--text-muted);">V souboru nejsou zálohové faktury (<%= p.mimo.zalohove %>) a interní doklady (<%= p.mimo.interni %>), DPH neovlivní.</p>
+      <p style="margin:0;color:var(--text-muted);">V souboru nejsou zálohové faktury (<%= p.mimo.zalohove %>) a interní doklady k výplatám (<%= p.mimo.interni %>), DPH neovlivní. Z kterých faktur se výplata dobírek a karet skládá, ukazují <a href="/ucetnictvi/interni-doklady">Interní doklady</a>, podle nich se páruje výpis v POHODĚ.</p>
       <% } %>
     </div>
   </div>
@@ -65,7 +65,7 @@
   <div class="card" data-samovymereni>
     <div class="card-header"><strong>Samovyměření DPH ze zahraničí</strong></div>
     <div class="card-body" style="font-size:13px;line-height:1.6;">
-      <p style="margin:0 0 6px;">Na těchto fakturách DPH není, přiznává ji SEIL a zároveň si ji odečte, výsledek je 0 Kč (bez nároku na odpočet se daň zaplatí). Faktury do POHODY přijdou mimo přiznání a účetní k nim daň doplní: Záznam → Operace → Vyměření DPH. V kontrolním hlášení mají být všechny v části A.2, bez ohledu na částku.<% if (p.samovymereni.doklady.some((r) => r.vlastni)) { %> Faktura s poznámkou „na faktuře“ má vlastní členění a do přiznání vstupuje už sama. Účetní ho má změnit na „nezahrnovat“, jinak by se základ počítal dvakrát.<% } %></p>
+      <p style="margin:0 0 6px;">Na těchto fakturách DPH není, přiznává ji SEIL a zároveň si ji odečte, výsledek je 0 Kč (bez nároku na odpočet se daň zaplatí). Faktury do POHODY přijdou mimo přiznání<% if (p.samovymereni.doklady.some((r) => r.vSouboru)) { %>. K těm s poznámkou „v souboru“ přijdou i dva interní doklady Vyměření DPH, průvodce se u nich už nespouští. U ostatních daň doplní účetní<% } else { %> a účetní k nim daň doplní<% } %>: Záznam → Operace → Vyměření DPH. V kontrolním hlášení mají být všechny v části A.2, bez ohledu na částku.<% if (p.samovymereni.doklady.some((r) => r.vlastni)) { %> Faktura s poznámkou „na faktuře“ má vlastní členění a do přiznání vstupuje už sama. Účetní ho má změnit na „nezahrnovat“, jinak by se základ počítal dvakrát.<% } %></p>
       <p style="margin:0;color:var(--text-muted);">Platí pro služby. Zboží a osvobozené služby, třeba poplatky platební brány, účetní zařadí jinak. Rozhoduje den poskytnutí služby nebo dřívější platby, na faktuře ho jde doplnit jako DUZP.</p>
     </div>
     <div class="table-wrapper">
@@ -81,7 +81,7 @@
             <td class="num"><%= r.zaklad === null ? 'bez kurzu' : castka(r.zaklad) %></td>
             <td class="num"><%= r.dan === null ? '–' : castka(r.dan) %></td>
             <td><%= r.radky || 'chybí stát' %></td>
-            <td class="mono"><%= r.cleneni.join(' / ') || '–' %><% if (r.vlastni) { %><br>na faktuře <%= r.vlastni %><% } %></td>
+            <td class="mono"><%= r.cleneni.join(' / ') || '–' %><% if (r.vSouboru) { %><br>v souboru<% } %><% if (r.vlastni) { %><br>na faktuře <%= r.vlastni %><% } %></td>
           </tr>
           <% }) %>
         </tbody>
@@ -99,6 +99,7 @@
       <% if (chyby.length) { %>
       <label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin-bottom:12px;"><input type="checkbox" name="presto" value="1" required> Chyby v kontrolách znám a soubor chci přesto</label>
       <% } %>
+      <p style="margin:0 0 12px;font-size:13px;color:var(--text-muted);">V průvodci importem v POHODĚ nechte zatrženou „Kontrolu duplicity dávek“. Přeskočí doklady, které tam už přišly z One SEIL, ručně zadané nepozná.</p>
       <button type="submit" class="btn btn-primary">Vytvořit XML (<%= celkem %>)</button>
     </form>
   </div>
@@ -119,7 +120,7 @@
             <td style="text-align:right;">
               <a href="/ucetnictvi/uzaverka/<%= u.public_id %>/xml" class="btn btn-outline btn-sm">Stáhnout</a>
               <% if (!u.zrusena_at) { %>
-              <form method="post" action="/ucetnictvi/uzaverka/<%= u.public_id %>/zrusit" style="display:inline;" data-potvrdit="Zrušte ji jen tehdy, když soubor v POHODĚ není. Doklady se vrátí mezi neodeslané a příští soubor by je tam založil podruhé." data-potvrdit-nadpis="Zrušit uzávěrku?" data-potvrdit-ano="Zrušit uzávěrku" data-potvrdit-nebezpecne>
+              <form method="post" action="/ucetnictvi/uzaverka/<%= u.public_id %>/zrusit" style="display:inline;" data-potvrdit="Zrušte ji jen tehdy, když její doklady v POHODĚ nejsou, vrátí se mezi neodeslané. Pokud tam byly a smazali jste je, nahrajte příští soubor bez Kontroly duplicity dávek, jinak je POHODA přeskočí." data-potvrdit-nadpis="Zrušit uzávěrku?" data-potvrdit-ano="Zrušit uzávěrku" data-potvrdit-nebezpecne>
                 <button type="submit" class="btn btn-ghost btn-sm">Zrušit</button>
               </form>
               <% } %>

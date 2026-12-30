@@ -13,6 +13,7 @@ import crypto from 'node:crypto';
 import postgres from 'postgres';
 import { vykresliStranku, zkontrolujDetail, hodnotyFormulare } from './pomocnici/render.js';
 import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
+import { CATEGORIES } from '../src/routes/receipts.js';
 
 const ZALOZKY = [
   ['zakladni',  'Základní údaje',    'formFirmaZakladni'],
@@ -24,17 +25,23 @@ const ZALOZKY = [
 const SLOUPCE_ZALOZKY = {
   zakladni:  ['name', 'ico', 'dic', 'address', 'city', 'zip', 'country', 'phone', 'email'],
   fakturace: ['bank_account', 'bank_name', 'iban', 'swift', 'vat_payer', 'invoice_note'],
-  pohoda:    ['pohoda_cash_account', 'pohoda_predkontace', 'pohoda_predkontace_prijate', 'pohoda_predkontace_repre', 'pohoda_predkontace_vydane', 'pohoda_predkontace_zalohy'],
+  pohoda:    ['pohoda_cash_account', 'pohoda_predkontace', 'pohoda_predkontace_prijate', 'pohoda_predkontace_vydane', 'pohoda_predkontace_zalohy', 'pohoda_vymereni_dph'],
   disk:      ['gdrive_root_folder_id'],
 };
 const SLOUPCE = Object.values(SLOUPCE_ZALOZKY).flat();
+// Předkontace účtenek (JSONB) mají v tabulce pole pro kategorii a agendu, jako v src/routes/settings.js.
+const poleUctenek = (kategorie, agenda) => `uctenky_${agenda}_${kategorie}`;
+const teloUctenek = (uctenky = {}) => Object.fromEntries(CATEGORIES.flatMap((k) => ['zavazek', 'pokladna'].map((a) => [poleUctenek(k, a), uctenky[k]?.[a] ?? ''])));
+// Zaškrtávací sloupce a hodnota, kterou formulář posílá.
+const PREPINACE = { vat_payer: 'on', pohoda_vymereni_dph: '1' };
 
 const company = {
   id: 1, name: 'SEIL <b>s.r.o.</b>', ico: '04245610', dic: 'CZ04245610', address: 'Nádražní 1', city: 'Brno', zip: '602 00',
   country: 'Česká republika', phone: '+420 777 123 456', email: 'info@example.invalid',
   bank_account: '2800828200/2010', bank_name: 'Fio banka', iban: '', swift: '',
   vat_payer: true, invoice_note: '', pohoda_cash_account: '', pohoda_predkontace: '3Vd',
-  pohoda_predkontace_prijate: '', pohoda_predkontace_repre: '', pohoda_predkontace_vydane: '', pohoda_predkontace_zalohy: '', gdrive_root_folder_id: '',
+  pohoda_predkontace_prijate: '', pohoda_predkontace_vydane: '', pohoda_predkontace_zalohy: '', gdrive_root_folder_id: '',
+  pohoda_predkontace_uctenek: { PHM: { zavazek: 'PHM', pokladna: '10Pv' } }, pohoda_vymereni_dph: false,
 };
 
 function vykresli(prepis = {}) {
@@ -43,6 +50,7 @@ function vykresli(prepis = {}) {
     tab: 'zakladni', zalozky: ZALOZKY, serviceAccount: 'one-seil@example.invalid', chybaKontroly: '',
     zapisNaDisk: { klient: true, klic: true, pripojeno: false, email: '', od: null, chyba: '', navrat: 'https://one.example.invalid/nastaveni/firma/disk/google/navrat' },
     schranka: { nastavena: false, ucet: 'invoice@example.invalid', kontrola: null, chyba: '' },
+    KATEGORIE_UCTENEK: CATEGORIES, poleUctenek,
     ...prepis,
   });
 }
@@ -95,7 +103,7 @@ test('hodnoty jako text: escapovaný název, odkazy, plátce DPH, výchozí pokl
 
   const pohoda = await vykresli({ tab: 'pohoda' });
   assert.match(pohoda, /<div class="pole-hodnota">Pokladna<\/div>/, 'prázdná pokladna ukazuje výchozí „Pokladna“');
-  assert.match(pohoda, /name="pohoda_cash_account"[^>]*maxlength="20"/);
+  assert.match(pohoda, /name="pohoda_cash_account"[^>]*maxlength="19"/);
 });
 
 test('POHODA: IČO jen pro čtení bez vstupu, box „Kam který doklad spadne“ vždy, nápovědy jen v úpravách', async () => {
@@ -106,9 +114,19 @@ test('POHODA: IČO jen pro čtení bez vstupu, box „Kam který doklad spadne�
   const box = html.lastIndexOf('<div class="form-group', html.indexOf('Kam který doklad spadne'));
   assert.ok(!html.slice(box, box + 60).includes('jen-'), 'box je vidět v obou režimech');
   const hinty = html.match(/<small class="form-hint jen-upravy">[^]*?<\/small>/g) || [];
-  assert.equal(hinty.length, 7, 'IČO, pokladna a pět předkontací');
+  assert.equal(hinty.length, 7, 'IČO, pokladna, čtyři předkontace a Vyměření DPH');
   assert.ok(hinty.every(h => !h.includes('<code>')), 'nápovědy jsou prostý text');
   assert.ok(!(await vykresli({ tab: 'zakladni' })).includes('Kam který doklad spadne'), 'box patří jen na svou záložku');
+});
+
+test('POHODA: předkontace účtenek po kategoriích pro obě agendy, id bez mezer; Vyměření DPH jako věta', async () => {
+  const html = await vykresli({ tab: 'pohoda', rezimUprav: true });
+  assert.match(html, /value="PHM" id="uctenky-zavazek-2" name="uctenky_zavazek_PHM"/);
+  assert.match(html, /value="10Pv" id="uctenky-pokladna-2" name="uctenky_pokladna_PHM"/);
+  for (const k of Object.keys(teloUctenek())) assert.ok(html.includes(`name="${k.replace('&', '&amp;')}"`), k);
+  assert.match(html, /<div class="pole-hodnota">Dělá účetní v POHODĚ<\/div>/);
+  assert.match(await vykresli({ tab: 'pohoda', company: { ...company, pohoda_vymereni_dph: true } }), /Posílá se v souboru uzávěrky/);
+  assert.ok(await vykresli({ tab: 'pohoda', company: {} }), 'firma bez uloženého řádku');
 });
 
 test('Google Disk: účet služby, poslední kontrola, chyba s odkazem na konzoli, odkaz na import; nic živého', async () => {
@@ -167,13 +185,14 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
   const naplnene = (platce) => ({
     name: `Firma ${r}`, ico: `I${r}`, dic: `D${r}`, address: `A${r}`, city: `C${r}`, zip: `Z${r}`, country: `S${r}`, phone: `P${r}`, email: `e${r}@example.invalid`,
     bank_account: `U${r}`, bank_name: `B${r}`, iban: `CZ${r}`, swift: `SW${r}`, vat_payer: platce, invoice_note: `N${r}`,
-    pohoda_cash_account: `K${r}`, pohoda_predkontace: `1${r}`, pohoda_predkontace_prijate: `2${r}`, pohoda_predkontace_repre: `3${r}`, pohoda_predkontace_vydane: `4${r}`, pohoda_predkontace_zalohy: `5${r}`,
+    pohoda_cash_account: `K${r}`, pohoda_predkontace: `1${r}`, pohoda_predkontace_prijate: `2${r}`, pohoda_predkontace_vydane: `4${r}`, pohoda_predkontace_zalohy: `5${r}`, pohoda_vymereni_dph: platce,
+    pohoda_predkontace_uctenek: { PHM: { zavazek: `6${r}`, pokladna: `7${r}` } },
     gdrive_root_folder_id: `slozka${r}`,
   });
   const radek = async () => (await sql`SELECT * FROM company_settings WHERE id = ${id}`)[0];
   const norm = (v) => (v instanceof Date ? v.toISOString() : v !== null && typeof v === 'object' ? JSON.stringify(v) : v);
   const rozdily = (pred, po) => Object.keys(pred).filter(k => k !== 'updated_at' && norm(pred[k]) !== norm(po[k])).sort();
-  const hodnotaTelo = (k, v) => (k === 'vat_payer' ? (v ? { vat_payer: 'on' } : {}) : { [k]: String(v) });
+  const hodnotaTelo = (k, v) => (PREPINACE[k] ? (v ? { [k]: PREPINACE[k] } : {}) : { [k]: String(v) });
 
   before(async () => {
     sql = postgres(lokalniDatabaze(), { max: 2, onnotice: () => {} });
@@ -196,7 +215,7 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
 
   after(async () => {
     if (!sql) return;
-    if (puvodni) await sql`UPDATE company_settings SET ${sql(puvodni, ...SLOUPCE, 'updated_at')} WHERE id = ${puvodni.id}`;
+    if (puvodni) await sql`UPDATE company_settings SET ${sql(puvodni, ...SLOUPCE, 'pohoda_predkontace_uctenek', 'updated_at')} WHERE id = ${puvodni.id}`;
     else if (id) await sql`DELETE FROM company_settings WHERE id = ${id}`;
     if (uklid.sids.length)  await sql`DELETE FROM session WHERE sid = ANY(${uklid.sids})`;
     if (uklid.users.length) await sql`DELETE FROM users WHERE id = ANY(${uklid.users})`;
@@ -228,7 +247,7 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
         const telo = hodnotyFormulare(html, formular);
         const ocekavane = [];
         for (const k of SLOUPCE_ZALOZKY[tab]) {
-          if (k === 'vat_payer') { ocekavane.push(k); if (platce) delete telo.vat_payer; else telo.vat_payer = 'on'; continue; }
+          if (PREPINACE[k]) { ocekavane.push(k); if (platce) delete telo[k]; else telo[k] = PREPINACE[k]; continue; }
           telo[k] = `${telo[k]}-nove`;
           ocekavane.push(k);
         }
@@ -245,8 +264,9 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
       await sql`UPDATE company_settings SET ${sql(naplnene(true))} WHERE id = ${id}`;
       const pred = await radek();
       const telo = {};
-      for (const k of SLOUPCE) Object.assign(telo, k === 'vat_payer' ? {} : { [k]: `podvrh-${k}` });
+      for (const k of SLOUPCE) Object.assign(telo, PREPINACE[k] ? {} : { [k]: `podvrh-${k}` });
       for (const k of SLOUPCE_ZALOZKY[tab]) Object.assign(telo, hodnotaTelo(k, pred[k]));
+      if (tab === 'pohoda') Object.assign(telo, teloUctenek(pred.pohoda_predkontace_uctenek));
       assert.equal((await req.post(`/nastaveni/firma/${tab}`, telo)).status, 302);
       assert.deepEqual(rozdily(pred, await radek()), []);
     });
@@ -298,9 +318,13 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal((await radek()).vat_payer, true);
   });
 
-  test('pohoda: prázdná pokladna je Pokladna; disk: celá adresa složky se zkrátí na ID', async () => {
-    await req.post('/nastaveni/firma/pohoda', { pohoda_cash_account: '  ', pohoda_predkontace: '', pohoda_predkontace_prijate: '', pohoda_predkontace_repre: '', pohoda_predkontace_vydane: '', pohoda_predkontace_zalohy: '' });
-    assert.equal((await radek()).pohoda_cash_account, 'Pokladna');
+  test('pohoda: prázdná pokladna je Pokladna, z účtenek jen vyplněné zkratky; disk: celá adresa složky se zkrátí na ID', async () => {
+    const telo = { pohoda_cash_account: '  ', pohoda_predkontace: '', pohoda_predkontace_prijate: '', pohoda_predkontace_vydane: '', pohoda_predkontace_zalohy: '' };
+    await req.post('/nastaveni/firma/pohoda', { ...telo, ...teloUctenek({ PHM: { zavazek: ' PHM ' }, 'IT & Software': { pokladna: '12Pv' } }), 'uctenky_zavazek_Neznámá': 'x' });
+    const po = await radek();
+    assert.equal(po.pohoda_cash_account, 'Pokladna');
+    assert.deepEqual(po.pohoda_predkontace_uctenek, { PHM: { zavazek: 'PHM' }, 'IT & Software': { pokladna: '12Pv' } });
+    assert.equal((await req.post('/nastaveni/firma/pohoda', telo)).status, 400, 'bez účtenek by se jejich zkratky potichu smazaly');
     await req.post('/nastaveni/firma/disk', { gdrive_root_folder_id: 'https://drive.google.com/drive/folders/0B8Cw_a-b?resourcekey=1' });
     assert.equal((await radek()).gdrive_root_folder_id, '0B8Cw_a-b');
   });

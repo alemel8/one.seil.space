@@ -60,7 +60,9 @@ describe('export přijatých faktur do POHODY', { skip: PRESKOCIT }, () => {
     assert.match(xml, new RegExp(`<inv:originalDocument>${r}-0034</inv:originalDocument>`));
     assert.match(xml, /<inv:foreignCurrency>\s*<typ:unitPrice>12\.41<\/typ:unitPrice>/, 'částka položky v eurech');
     assert.match(xml, /<typ:currency>\s*<typ:ids>EUR<\/typ:ids>\s*<\/typ:currency>/);
-    assert.doesNotMatch(xml, /<inv:homeCurrency>|<typ:rate>/, 'kurz a koruny doplní POHODA ze svého lístku');
+    assert.doesNotMatch(xml, /<inv:homeCurrency>/, 'koruny dopočítá POHODA');
+    const [{ kurz }] = await sql`SELECT kurz_czk('EUR', ${den}::date - 1)::float8 AS kurz`;
+    assert.equal(Number(xml.match(/<typ:rate>([^<]+)</)?.[1] ?? NaN), kurz ?? NaN, 'kurz ČNB z předchozího dne');
     assert.match(xml, /<inv:accounting>\s*<typ:ids>11Fp<\/typ:ids>/, 'předkontace z předchozí faktury');
     assert.match(xml, /<inv:classificationVAT>\s*<typ:ids>bez<\/typ:ids>/, 'členění z předchozí faktury');
 

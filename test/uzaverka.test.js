@@ -11,9 +11,10 @@ import {
   denDph, kontrolyDokladu, obdobiMesice, otiskDokladu, predchoziMesic, pripravUzaverku, xmlUzaverky,
 } from '../src/uzaverka.js';
 import { prijataPlatba } from '../src/doklad-k-platbe.js';
+import { nastaveniPohody } from '../src/pohoda-uctovani.js';
 import { PRESKOCIT, lokalniDatabaze, prihlas, pozadavky, serverBezi } from './pomocnici/server.js';
 
-const kody = (doklady) => kontrolyDokladu(doklady).map((k) => `${k.uroven}:${k.kod}`);
+const kody = (doklady, nastaveni) => kontrolyDokladu(doklady, nastaveni).map((k) => `${k.uroven}:${k.kod}`);
 
 describe('bez databáze', () => {
   test('období: přelom roku, únor a neplatný měsíc', () => {
@@ -34,23 +35,23 @@ describe('bez databáze', () => {
   });
 
   test('kontroly pro kontrolní hlášení: limit 10 000 Kč, DIČ, číslo, DUZP, zahraničí', () => {
-    const prijata = { id: 'p', type: 'received', number: 'F1', amount: 10000, vat_amount: 2100, total_amount: 12100, currency: 'CZK', issue_date: '2026-12-01', taxable_date: '2026-12-01', supplier_dic: 'CZ12345678', supplier_ico: '12345678' };
+    const prijata = { id: 'p', type: 'received', number: 'F1', pohoda_predkontace: '7Fp', amount: 10000, vat_amount: 2100, total_amount: 12100, currency: 'CZK', issue_date: '2026-12-01', taxable_date: '2026-12-01', supplier_dic: 'CZ12345678', supplier_ico: '12345678' };
     assert.deepEqual(kody([prijata]), []);
     for (const supplier_dic of ['', 'neplátce', '12345678']) assert.deepEqual(kody([{ ...prijata, supplier_dic }]), ['chyba:dic-dodavatele'], supplier_dic);
     assert.deepEqual(kody([{ ...prijata, number: '' }]), ['chyba:cislo-dodavatele']);
     assert.deepEqual(kody([{ ...prijata, taxable_date: null }]), ['varovani:duzp']);
-    assert.deepEqual(kody([{ ...prijata, total_amount: 13000 }]), ['chyba:soucet']);
+    assert.deepEqual(kody([{ ...prijata, total_amount: 11900 }]), ['chyba:soucet']);
     assert.deepEqual(kody([{ ...prijata, supplier_dic: '', vat_deductible: false }]), [], 'bez odpočtu do hlášení nejde');
     assert.deepEqual(kody([{ ...prijata, supplier_dic: '', amount: -10000, vat_amount: -2100, total_amount: -12100 }]), ['chyba:dic-dodavatele'], 'přijatý dobropis');
-    const uctenka = { id: 1, _type: 'receipt', amount: 10000, vat_amount: 2100, total_amount: 12100, currency: 'CZK', payment_method: 'Platební karta' };
+    const uctenka = { id: 1, _type: 'receipt', account_debit: 'PHM', amount: 10000, vat_amount: 2100, total_amount: 12100, currency: 'CZK', payment_method: 'Platební karta' };
     for (const [vendor_dic, ceka] of [['CZ12345678', []], ['', ['chyba:dic-dodavatele']], ['neplátce', ['chyba:dic-dodavatele']]]) assert.deepEqual(kody([{ ...uctenka, vendor_dic }]), ceka, `účtenka ${vendor_dic}`);
     // Přesně 10 000 Kč ještě DIČ nepotřebuje.
     assert.deepEqual(kody([{ ...prijata, supplier_dic: '', amount: 8264.46, vat_amount: 1735.54, total_amount: 10000 }]), []);
     // Limit je v korunách, ne v měně dokladu.
     assert.deepEqual(kody([{ ...prijata, supplier_dic: '', currency: 'EUR', amount: 400, vat_amount: 84, total_amount: 484, _czk: 12100 }]), ['chyba:dic-dodavatele']);
-    const vydana = { id: 'v', type: 'issued', number: '1', amount: 10000, vat_amount: 2100, total_amount: 12100, currency: 'CZK', issue_date: '2026-12-01', client_ico: '12345678' };
+    const vydana = { id: 'v', type: 'issued', number: '1', pohoda_predkontace: '5Fv', amount: 10000, vat_amount: 2100, total_amount: 12100, currency: 'CZK', issue_date: '2026-12-01', client_ico: '12345678' };
     assert.deepEqual(kody([vydana]), ['varovani:dic-odberatele']);
-    const cizi = { id: 'z', type: 'received', number: 'A', amount: 20, vat_amount: 0, total_amount: 20, currency: 'USD', issue_date: '2026-12-01' };
+    const cizi = { id: 'z', type: 'received', number: 'A', pohoda_predkontace: '11Fp', amount: 20, vat_amount: 0, total_amount: 20, currency: 'USD', issue_date: '2026-12-01' };
     assert.deepEqual(kody([cizi]), ['varovani:zahranici']);
     assert.deepEqual(kody([{ ...cizi, supplier_country: 'Irsko' }]), ['varovani:zahranici']);
     for (const udaje of [{ supplier_country: 'USA' }, { supplier_dic: 'IE1234567AB' }]) assert.deepEqual(kody([{ ...cizi, ...udaje }]), [], JSON.stringify(udaje));
@@ -63,7 +64,51 @@ describe('bez databáze', () => {
       { ...cizi, id: 'z3', supplier: 'Jiný', number: 'B' }, { ...cizi, id: 'z4', supplier: 'Cloud Inc.', number: 'C', crm_company_id: 'f1' }]);
     assert.deepEqual(odkazy, [{ popis: 'Cloud (2×)', url: '/crm/firmy/f1?upravit=1', doklad: '/ucetnictvi/prijate-faktury/z' },
       { popis: 'Jiný B', url: '/ucetnictvi/prijate-faktury/z3' }, { popis: 'Cloud Inc. C', url: '/ucetnictvi/prijate-faktury/z4' }]);
-    assert.deepEqual(kody([{ id: 1, _type: 'receipt', amount: 10, vat_amount: 0, total_amount: 10, currency: 'EUR', payment_method: 'Hotovost' }]), ['chyba:hotove-cizi']);
+    assert.deepEqual(kody([{ id: 1, _type: 'receipt', account_debit: 'x', amount: 10, vat_amount: 0, total_amount: 10, currency: 'EUR', payment_method: 'Hotovost' }]), ['chyba:hotove-cizi']);
+  });
+
+  test('kontroly součtů, sazby a účtování', () => {
+    const prijata = { id: 'p', type: 'received', number: 'F1', pohoda_predkontace: '7Fp', amount: 1000, vat_amount: 210, total_amount: 1210, currency: 'CZK',
+      issue_date: '2026-12-01', taxable_date: '2026-12-01', supplier_dic: 'CZ12345678', supplier_ico: '12345678' };
+    const vydana = { id: 'v', type: 'issued', number: '1', pohoda_predkontace: '5Fv', amount: 1000, vat_amount: 210, total_amount: 1210, currency: 'CZK', issue_date: '2026-12-01' };
+    assert.deepEqual(kody([prijata, vydana, { ...prijata, total_amount: 1210.4 }]), [], 'zaokrouhlení do koruny nevadí');
+    // Platby mobilem na faktuře operátora: víc než základ s DPH, na vydané faktuře je to chyba.
+    assert.deepEqual(kody([{ ...prijata, total_amount: 1279 }]), ['varovani:mimo-dph']);
+    assert.deepEqual(kody([{ ...vydana, total_amount: 1279 }]), ['chyba:soucet']);
+    assert.deepEqual(kody([{ ...prijata, vat_amount: 0 }]), ['chyba:soucet'], 'chybí DPH');
+    assert.deepEqual(kody([{ ...prijata, total_amount: 0 }]), ['chyba:soucet'], 'celkem zůstalo nula');
+    assert.deepEqual(kody([{ ...prijata, vat_amount: 21 }]), ['chyba:soucet', 'varovani:sazba'], 'překlep v DPH není částka mimo DPH');
+    // Přijatý dobropis má záporné částky, mimo DPH je u něj ještě nižší celek.
+    const dobropis = { ...prijata, amount: -1000, vat_amount: -210, total_amount: -1210 };
+    assert.deepEqual([-1210, -1279, -1000, 0].map((total_amount) => kody([{ ...dobropis, total_amount }])[0]), [undefined, 'varovani:mimo-dph', 'chyba:soucet', 'chyba:soucet']);
+    assert.deepEqual(kody([{ ...vydana, _items: [{ amount: 900, vat_amount: 189, vat_rate: 21 }] }]), ['chyba:soucet'], 'položky');
+    assert.deepEqual(kody([{ ...prijata, amount: 1100, vat_amount: 110 }]), ['varovani:sazba']);
+    assert.deepEqual(kody([{ ...prijata, amount: 1080.36, vat_amount: 129.64 }]), [], '12 %');
+
+    assert.deepEqual(kody([{ ...prijata, pohoda_predkontace: '' }]), ['varovani:predkontace']);
+    const odhad = { ...prijata, pohoda_predkontace: '', _vzor: { predkontace: '7Fp', cleneni: 'PD', ruzne: true } };
+    assert.deepEqual(kody([{ ...odhad, _vzor: { ...odhad._vzor, ruzne: false } }]), []);
+    assert.deepEqual(kody([odhad]), ['varovani:predkontace-odhad'], 'dodavatel s různými předkontacemi');
+    assert.deepEqual(kody([{ ...vydana, pohoda_predkontace: '' }]), ['varovani:predkontace']);
+    assert.deepEqual(kody([{ ...vydana, pohoda_predkontace: '', shop_id: 5 }]), [], 'e-shopy mají výchozí předkontaci');
+    const uctenka = { id: 1, _type: 'receipt', category: 'PHM', payment_method: 'Karta', amount: 100, vat_amount: 21, total_amount: 121, currency: 'CZK' };
+    assert.deepEqual(kody([uctenka]), ['varovani:predkontace']);
+    const sPhm = { uctenky: { PHM: { zavazek: 'PHM' } } };
+    assert.deepEqual(kody([uctenka], sPhm), []);
+    // Zahraniční účtenka: podle DIČ, nebo cizí měny. Cizí DPH se neodečítá.
+    for (const over of [{ currency: 'EUR' }, { vendor_dic: 'SK2020372640' }, { vendor_dic: 'ATU12' }]) {
+      assert.deepEqual(kody([{ ...uctenka, ...over }], sPhm), ['chyba:cizi-dph-uctenka'], JSON.stringify(over));
+      assert.deepEqual(kody([{ ...uctenka, ...over, vat_deductible: false }], sPhm), [], JSON.stringify(over));
+    }
+    assert.deepEqual(kody([{ ...uctenka, currency: 'EUR', vendor_dic: 'CZ12345678' }], sPhm), [], 'česká DPH v eurech');
+    assert.deepEqual(kody([{ ...uctenka, currency: 'EUR', vendor_dic: 'CZ12345678', vat_amount: 20.5, total_amount: 120.5 }], sPhm), ['varovani:sazba'], 'v cizí měně přísněji');
+
+    assert.deepEqual(kody([{ ...prijata, pohoda_cleneni_dph: 'bez' }]), ['varovani:odpocet-mimo']);
+    const bezDph = { amount: 1210, vat_amount: 0 };
+    assert.deepEqual(kody([{ ...vydana, ...bezDph }]), ['varovani:cleneni']);
+    assert.deepEqual(kody([{ ...vydana, ...bezDph, pohoda_cleneni_dph: 'UKzahr' }]), []);
+    assert.deepEqual(kody([{ ...prijata, ...bezDph, supplier_dic: '' }]), [], 'tuzemský neplátce s IČO');
+    assert.deepEqual(kody([{ ...prijata, ...bezDph, supplier_dic: '', supplier_ico: '' }]), ['varovani:bez-ico']);
   });
 
   test('otisk: úhrada ho nemění, částka, DUZP a položka ano', () => {
@@ -91,8 +136,11 @@ describe('bez databáze', () => {
     const xml = xmlUzaverky([
       { id: 'a', type: 'received', number: 'D1', issue_date: '2026-11-28', taxable_date: '2026-11-25', _uplatnit: '2026-12-01', amount: 100, vat_amount: 21, total_amount: 121, currency: 'CZK', supplier: 'Dodavatel', supplier_dic: 'CZ12345678' },
       { id: 'b', type: 'issued', number: 'V1', doklad_k_platbe: true, issue_date: '2026-12-29', taxable_date: '2026-12-24', amount: 100, vat_amount: 21, total_amount: 121, currency: 'CZK', client_name: 'Zákazník', client_dic: 'CZ87654321' },
-    ], { ico: '12345678', pohoda_predkontace_zalohy: 'ZAL', pohoda_predkontace_vydane: '3Fv' }, obdobiMesice('2026-12'), 2);
-    assert.match(xml, /id="one-seil-2026-12-2"/);
+      { _type: 'receipt', id: 7, receipt_date: '2026-11-20', _uplatnit: '2026-12-01', payment_method: 'Karta', category: 'PHM', amount: 100, vat_amount: 21, total_amount: 121, currency: 'CZK', vendor: 'Pumpa' },
+    ], nastaveniPohody({ ico: '12345678', pohoda_predkontace_zalohy: 'ZAL', pohoda_predkontace_vydane: '3Fv', pohoda_predkontace_uctenek: { PHM: { zavazek: 'PHM' } } }), obdobiMesice('2026-12'));
+    assert.match(xml, /id="one-seil-space"/);
+    assert.match(xml, /note="Uzávěrka 2026-12 z one\.seil\.space"/);
+    assert.match(xml, /id="zavazek-7"[\s\S]*<inv:dateTax>2026-12-01<[\s\S]*<inv:dateKHDPH>2026-11-20<[\s\S]*<typ:ids>PHM</);
     assert.match(xml, /<inv:dateTax>2026-12-01<\/inv:dateTax>/);
     assert.match(xml, /<inv:dateKHDPH>2026-11-25<\/inv:dateKHDPH>/);
     assert.match(xml, /<typ:ids>ZAL<\/typ:ids>/);
@@ -220,6 +268,19 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal((await req.post(`/ucetnictvi/uzaverka/${uz.public_id}/zrusit`)).status, 404);
   });
 
+  test('hotovost v cizí měně do POHODY nejde uzávěrkou ani ručním exportem, placená kartou ano', async () => {
+    const [{ id }] = await sql`INSERT INTO receipts (vendor, amount, vat_amount, total_amount, currency, receipt_date, payment_method, category, vat_deductible)
+      VALUES (${`PHM ${r}`}, 10, 0, 10, 'EUR', '2023-06-12', 'Hotovost', 'PHM', FALSE) RETURNING id`;
+    uctenky.push(id);
+    const rucne = () => req.post('/ucetnictvi/uctenky/pohoda-xml', { ids: id });
+    const hotove = await rucne();
+    assert.equal(hotove.status, 400);
+    assert.ok((await hotove.text()).includes(`PHM ${r}`));
+    assert.match((await req.post('/ucetnictvi/uzaverka', { mesic: '2023-06', presto: '1' })).headers.get('location'), /chyba=prazdna/);
+    await sql`UPDATE receipts SET payment_method = 'Karta' WHERE id = ${id}`;
+    assert.ok((await (await rucne()).text()).includes(`id="zavazek-${id}"`));
+  });
+
   test('zahraniční služba: údaje doplněné u firmy ukončí varování, faktura jde mimo přiznání a zůstane v přehledu samovyměření', async () => {
     const m = '2024-02';
     const firmaId = `uz${r}`;
@@ -241,7 +302,7 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
 
       await req.post('/ucetnictvi/uzaverka', { mesic: m });
       const [{ xml }] = await sql`SELECT xml FROM uzaverky WHERE mesic = ${`${m}-01`}`;
-      assert.match(xml, /<inv:classificationVAT>\s*<typ:classificationVATType>nonSubsume</);
+      assert.match(xml, /<inv:classificationVAT>\s*<typ:ids>bez</);
       assert.match(xml, /<typ:country>\s*<typ:ids>IE<\/typ:ids>/);
       assert.match(await stranka(), /data-samovymereni/, 'i po odeslání, účetní ho potřebuje až po importu');
     } finally {
@@ -277,6 +338,36 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     assert.deepEqual(rijen, { karta: [bezOdpoctu.id], dan: 210, odpocet: 0 }, 'uplatněné v listopadu už do října nepatří, faktura bez odpočtu ano');
     await sql`UPDATE accounting_invoices SET taxable_date = '2024-07-31' WHERE id = ${ceska.id}`;
     assert.equal((await stav('2024-11')).odpocet, 42, 'ani s DUZP opraveným po odeslání o víc měsíců zpátky se neztratí');
+  });
+
+  test('Vyměření DPH v souboru: poznámka platí i po odeslání a po vypnutí nastavení, ruční export ho neposílá', async () => {
+    const m = '2024-01';
+    const irska = { type: 'received', supplier: `Cloud ${r}`, supplier_dic: 'IE1234567AB', currency: 'XUZ', issue_date: '2024-01-20', amount: 40, vat_amount: 0, total_amount: 40 };
+    const cela = await faktura(irska);
+    const bezDic = await faktura({ ...irska, supplier_dic: '', supplier_country: 'Irsko' });
+    const rucne = await faktura(irska);
+    const poznamky = async () => {
+      const { samovymereni } = await pripravUzaverku(sql, obdobiMesice(m));
+      return [cela, bezDic, rucne].map((f) => samovymereni.doklady.find((x) => x.doklad.id === f.id).vSouboru);
+    };
+    await sql`UPDATE company_settings SET pohoda_vymereni_dph = TRUE`;
+    try {
+      const xml = await (await req.post('/ucetnictvi/prijate-faktury/pohoda-xml', [['ids', rucne.id]])).text();
+      assert.ok(xml.includes(rucne.number) && !xml.includes('<int:intDoc '));
+      assert.deepEqual(await poznamky(), [true, false, false]);
+
+      await req.post('/ucetnictvi/uzaverka', { mesic: m, presto: '1' });
+      const [uz] = await sql`SELECT public_id, xml FROM uzaverky WHERE mesic = ${`${m}-01`}`;
+      assert.deepEqual(uz.xml.match(/id="(?:prizn|odpoc)-[^"]+"/g), [`id="prizn-${cela.id}"`, `id="odpoc-${cela.id}"`]);
+      await sql`UPDATE company_settings SET pohoda_vymereni_dph = FALSE`;
+      assert.deepEqual(await poznamky(), [true, false, false], 'účetní by daň vyměřila podruhé');
+      assert.match(await (await req.get(`/ucetnictvi/uzaverka?mesic=${m}`)).text(), /průvodce se u nich už nespouští/);
+
+      await req.post(`/ucetnictvi/uzaverka/${uz.public_id}/zrusit`);
+      assert.deepEqual(await poznamky(), [false, false, false]);
+    } finally {
+      await sql`UPDATE company_settings SET pohoda_vymereni_dph = FALSE`;
+    }
   });
 
   test('údaje doplněné až po odeslání se hlásí jen u dokladu, kterému v POHODĚ chybí', async () => {

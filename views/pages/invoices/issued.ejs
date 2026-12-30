@@ -169,10 +169,10 @@ function bulkUpdate() {
     document.getElementById('bulkUpominkyOdeslat').disabled = !po;
   }
 
-  // Opakovaný import založí doklad v POHODĚ znovu – ať to není překvapení
+  // Číslo vydaného dokladu posílá One SEIL a POHODA stejné podruhé nepřijme
   const exported = [...cbs].filter(c => c.dataset.exported).length;
   document.getElementById('bulkSplit').textContent = exported
-    ? `⚠ ${exported} už v POHODĚ je nebo se exportovalo, import ho založí znovu` : '';
+    ? `⚠ ${exported} už v POHODĚ je nebo se exportovalo, stejné číslo podruhé nepřijme` : '';
   bar.style.display = cbs.length > 0 ? 'flex' : 'none';
   const allCbs = document.querySelectorAll('.bulk-cb');
   document.getElementById('bulkSelectAll').checked = cbs.length === allCbs.length && allCbs.length > 0;

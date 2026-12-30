@@ -73,16 +73,19 @@ describe('bez databáze', () => {
     assert.match(xml, /<inv:dateTax>2026-12-15<\/inv:dateTax>/);
     // Snížení daně platí nejdřív dnem, kdy doklad vznikl a odešel (§ 42 odst. 6 ZDPH).
     assert.match(xml, /<inv:dateApplicationVAT>2026-12-17<\/inv:dateApplicationVAT>/);
+    assert.match(xml, /<inv:dateKHDPH>2026-12-15<\/inv:dateKHDPH>/, 'do kontrolního hlášení patří den opravy');
     assert.match(xml, /<typ:priceHigh>-100\.00<\/typ:priceHigh>/);
     assert.match(xml, /<typ:priceHighVAT>-21\.00<\/typ:priceHighVAT>/);
+    assert.match(xml, /<inv:symVar>260400007<\/inv:symVar>/, 'peníze se vracejí pod číslem dobropisu');
     assert.match(xml, /Opravný daňový doklad k faktuře 2025000123/);
     // Pořadí prvků podle XSD: symPar za symVar, před date; dateApplicationVAT za dateDue.
     assert.ok(xml.indexOf('<inv:symVar>') < xml.indexOf('<inv:symPar>') && xml.indexOf('<inv:symPar>') < xml.indexOf('<inv:date>'));
     assert.ok(xml.indexOf('<inv:dateDue>') < xml.indexOf('<inv:dateApplicationVAT>') && xml.indexOf('<inv:dateApplicationVAT>') < xml.indexOf('<inv:accounting>') + 1e9);
-    // Vydaná faktura párový symbol ani datum uplatnění nedostane.
+    // Vydaná faktura má párovým symbolem svoje číslo, datum uplatnění nedostane.
     const faktura = buildPohodaXml([{ id: 'f-1', type: 'issued', number: '2025000123', issue_date: '2026-12-01', amount: 100, vat_amount: 21, total_amount: 121, currency: 'CZK' }], {});
     assert.match(faktura, /issuedInvoice/);
-    assert.doesNotMatch(faktura, /symPar|dateApplicationVAT/);
+    assert.match(faktura, /<inv:symPar>2025000123<\/inv:symPar>/);
+    assert.doesNotMatch(faktura, /dateApplicationVAT/);
   });
 
   test('PDF: nadpis, opravovaný doklad, důvod, datum opravy a bez platebních instrukcí', async () => {

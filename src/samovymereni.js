@@ -8,15 +8,15 @@
  * Dodavatel registrovaný k DPH v EU patří na řádky 5 a 43 přiznání, ostatní na
  * 12 a 43 (pokyny k přiznání 25 5412).
  *
- * V POHODĚ má sama faktura členění „nezahrnovat do přiznání“ (posílá ho
- * src/pohoda.js) a daň nesou dva interní doklady z průvodce Záznam → Operace →
- * Vyměření DPH. Zkratky jejich členění jsou z článku výrobce (portal.pohoda.cz,
- * Samovyměření DPH v programu POHODA). One SEIL nepozná, co přesně se koupilo
- * (zboží nebo osvobozená finanční služba patří jinam), přehled je proto podklad
- * pro účetní.
+ * V POHODĚ má sama faktura členění „nezahrnovat do přiznání“ a daň nesou dva
+ * interní doklady. Buď je účetní vyrobí průvodcem Záznam → Operace → Vyměření DPH,
+ * nebo přijdou v souboru uzávěrky (nastavení firmy pohoda_vymereni_dph, migrace 122),
+ * nikdy obojí. Zkratky jejich členění jsou z článku výrobce (portal.pohoda.cz,
+ * Samovyměření DPH v programu POHODA). One SEIL nepozná, co přesně se koupilo (zboží
+ * nebo osvobozená finanční služba patří jinam), přehled si má účetní projít.
  */
 
-import { isVatDeductible, kSamovymereni, mimoPriznani } from './pohoda.js';
+import { cleneni, isVatDeductible, kSamovymereni, mimoPriznani } from './pohoda-uctovani.js';
 import { cizihoStatu, clenEu, statZDic } from './staty.js';
 
 const SAZBA = 0.21;
@@ -39,17 +39,33 @@ export function zarazeni(d) {
     : { radky: `ř. ${radek}, bez odpočtu`, cleneni: [`DD${zkratka}`] };
 }
 
+/** Základ a daň v korunách, kurzem jako v POHODĚ (`_czk`, czkSql v src/pohoda-doklady.js). Bez kurzu null. */
+function castky(d) {
+  const zaklad = d._czk ?? null;
+  return { zaklad, dan: zaklad === null ? null : Math.round(zaklad * SAZBA * 100) / 100 };
+}
+
 /**
- * Přehled dokladů k samovyměření: { doklady, zaklad, dan }. Základ je v korunách
- * kurzem ČNB (`_czk` z dokladyMesice), bez kurzu null. `vlastni` je členění na
- * faktuře, se kterým do přiznání vstupuje sama (Meta má v POHODĚ PD).
+ * Co poslat jako interní doklady Vyměření DPH: { zaklad, dan, cleneni: [povinnost, odpočet] }.
+ * Null, když si je musí udělat účetní: chybí stát, DIČ nebo kurz, faktura je bez nároku
+ * na odpočet (daň je náklad), nebo má vlastní členění a do přiznání vstupuje sama.
+ */
+export function vymereni(d) {
+  if (!kSamovymereni(d) || chybiUdaje(d) || !mimoPriznani(cleneni(d))) return null;
+  const v = { ...castky(d), cleneni: zarazeni(d).cleneni };
+  return v.zaklad !== null && v.cleneni.length === 2 ? v : null;
+}
+
+/**
+ * Přehled dokladů k samovyměření: { doklady, zaklad, dan }. `vlastni` je členění na
+ * faktuře, se kterým do přiznání vstupuje sama (Meta má v POHODĚ PD), `kVymereni`
+ * říká, že jde vyměření poslat v souboru uzávěrky.
  */
 export function prehledSamovymereni(doklady) {
-  const radky = doklady.filter(kSamovymereni).map((d) => {
-    const zaklad = d._czk ?? null;
-    const vlastni = mimoPriznani(d.pohoda_cleneni_dph) ? '' : d.pohoda_cleneni_dph || '';
-    return { ...zarazeni(d), doklad: d, vlastni, zaklad, dan: zaklad === null ? null : Math.round(zaklad * SAZBA * 100) / 100 };
-  }).sort((a, b) => a.doklad._den.localeCompare(b.doklad._den));
+  const radky = doklady.filter(kSamovymereni).map((d) => ({
+    ...zarazeni(d), ...castky(d), doklad: d, kVymereni: vymereni(d) !== null,
+    vlastni: mimoPriznani(d.pohoda_cleneni_dph) ? '' : d.pohoda_cleneni_dph || '',
+  })).sort((a, b) => a.doklad._den.localeCompare(b.doklad._den));
   const soucet = (k) => radky.reduce((s, r) => s + (r[k] ?? 0), 0);
   return { doklady: radky, zaklad: soucet('zaklad'), dan: soucet('dan') };
 }

@@ -147,10 +147,10 @@ function bulkUpdate() {
   const smazat = document.getElementById('bulkSmazatInputs');
   if (smazat) smazat.innerHTML = inp.innerHTML;
 
-  // Opakovaný import založí doklad v POHODĚ znovu – ať to není překvapení
+  // POHODA přeskočí jen doklady, které jí už přišly z One SEIL, a jen s Kontrolou duplicity dávek
   const exported = [...cbs].filter(c => c.dataset.exported).length;
   document.getElementById('bulkSplit').textContent = exported
-    ? `⚠ ${exported} už v POHODĚ je nebo se exportovalo, import ho založí znovu` : '';
+    ? `⚠ ${exported} už v POHODĚ je nebo se exportovalo. Bez Kontroly duplicity dávek je import založí znovu, ručně zadané i s ní` : '';
   bar.style.display = cbs.length > 0 ? 'flex' : 'none';
   const allCbs = document.querySelectorAll('.bulk-cb');
   document.getElementById('bulkSelectAll').checked = cbs.length === allCbs.length && allCbs.length > 0;
@@ -348,7 +348,7 @@ window.addEventListener('pageshow', bulkUpdate);
                   <input type="checkbox" name="vat_deductible" value="on" checked>
                   <span>Uplatnit nárok na odpočet DPH</span>
                 </label>
-                <small style="color:var(--text-muted);">Vypněte u reprezentace a pohoštění – § 72 odst. 4 ZDPH.</small>
+                <small style="color:var(--text-muted);">Vypněte u reprezentace a pohoštění – § 72 ZDPH.</small>
               </div>
               <%# E-shop faktury (migrace 078): omezený na e-shopy vybírá jen ze svých, bez volby SEIL. %>
               <% if (typeof eshopy !== 'undefined' && (eshopy.length > 1 || (eshopy.length && bezEshopuLze))) { %>
