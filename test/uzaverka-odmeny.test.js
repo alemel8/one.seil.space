@@ -134,7 +134,7 @@ describe('odměny v uzávěrce', { skip: PRESKOCIT }, () => {
     for (const [cislo, xml] of doklady) assert.equal(xml, vybrane.get(cislo), cislo);
 
     // Platí se pod symbolem odměny, u běžné účtenky je to dál její číslo.
-    assert.match(doklad.vs, /^99\d+$/);
+    assert.match(doklad.vs, /^97\d+$/);
     assert.deepEqual([symbol(doklady.get(doklad.cislo)), symbol(doklady.get(vyuctovani.cislo)), symbol(doklady.get(paragon.number))], [doklad.vs, vyuctovani.vs, `${rok}0201`]);
     for (const { cislo } of [doklad, vyuctovani]) assert.deepEqual(zkratky(doklady.get(cislo)), ['5ODM', 'PNodm'], cislo);
 

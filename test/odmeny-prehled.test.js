@@ -33,7 +33,7 @@ const mezery = (text) => text?.replace(/\u00a0/g, ' ') ?? null;
 // ── Věty ───────────────────────────────────────────────────────
 
 describe('věty o penězích', () => {
-  const platba = (castka, dne, dalsi = {}) => ({ castka, den: dne, vs: '99270001', ucet: null, ...dalsi });
+  const platba = (castka, dne, dalsi = {}) => ({ castka, den: dne, vs: '97270001', ucet: null, ...dalsi });
 
   test('částka v korunách, s haléři jen když nějaké jsou', () => {
     assert.deepEqual(['1500.00', 800, '968.50', '0.05', '1234567'].map((n) => mezery(kc(n))), ['1 500 Kč', '800 Kč', '968,50 Kč', '0,05 Kč', '1 234 567 Kč']);
@@ -67,8 +67,8 @@ describe('věty o penězích', () => {
   });
 
   test('odkaz do Banky hledá symbol, účet přidá, jen když není výchozí', () => {
-    assert.equal(odkazDoBanky([platba('800', '2027-04-01')]), '/ucetnictvi/banka?q=99270001');
-    assert.equal(odkazDoBanky([platba('800', '2027-04-01', { ucet: 7 })]), '/ucetnictvi/banka?q=99270001&ucet=7');
+    assert.equal(odkazDoBanky([platba('800', '2027-04-01')]), '/ucetnictvi/banka?q=97270001');
+    assert.equal(odkazDoBanky([platba('800', '2027-04-01', { ucet: 7 })]), '/ucetnictvi/banka?q=97270001&ucet=7');
   });
 
   test('platba na jiný účet: konce, a když se shodují, celá čísla', () => {

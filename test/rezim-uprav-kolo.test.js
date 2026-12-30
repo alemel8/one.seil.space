@@ -26,7 +26,8 @@ const norm = (v) => (v instanceof Date ? v.toISOString()
     : v !== null && typeof v === 'object' ? JSON.stringify(v) : v);
 
 const FIRMA_SLOUPCE = ['name', 'ico', 'dic', 'address', 'city', 'zip', 'country', 'phone', 'email', 'bank_account', 'bank_name', 'iban', 'swift',
-  'vat_payer', 'invoice_note', 'pohoda_cash_account', 'pohoda_predkontace', 'pohoda_predkontace_prijate', 'pohoda_predkontace_repre', 'gdrive_root_folder_id'];
+  'vat_payer', 'invoice_note', 'pohoda_cash_account', 'pohoda_predkontace', 'pohoda_predkontace_prijate',
+  'pohoda_predkontace_uctenek', 'pohoda_vymereni_dph', 'gdrive_root_folder_id'];
 
 describe('kolo: Uložit beze změny nechá řádek být', { skip: PRESKOCIT }, () => {
   const r = crypto.randomBytes(3).toString('hex');
@@ -318,8 +319,8 @@ describe('kolo: Uložit beze změny nechá řádek být', { skip: PRESKOCIT }, (
   test('přijatá objednávka, Ekonomika s ručním nákupem dopravy', () => kolo(`/ucetnictvi/objednavky/${f.obj2}?tab=ekonomika&upravit=1`, ekonomika(f.obj2),
     { tlacitko: '#ekonomika-doprava .upravit-ulozit' }));
   // Nastavení firmy po záložkách: každá má vlastní POST, výchozí hodnoty se zapíšou jen na své záložce.
-  const firmaPlna = () => sql`UPDATE company_settings SET ${sql({ name: `Fi ${r}`, ico: '01', dic: 'CZ02', address: 'A3', city: 'C4', zip: 'Z5', country: 'Polsko', phone: '+6', email: 'e7@example.invalid', bank_account: 'B8', bank_name: 'N9', iban: 'I10', swift: 'S11', vat_payer: true, invoice_note: 'P12\nP13', pohoda_cash_account: 'K14', pohoda_predkontace: 'Q15', pohoda_predkontace_prijate: 'Q16', pohoda_predkontace_repre: 'Q17', gdrive_root_folder_id: 'G18' }, ...FIRMA_SLOUPCE)} WHERE id = ${f.nastaveniId}`;
-  const firmaPrazdna = () => sql`UPDATE company_settings SET ${sql({ name: `Fi2 ${r}`, ico: '', dic: '', address: '', city: '', zip: '', country: '', phone: '', email: '', bank_account: '', bank_name: '', iban: '', swift: '', vat_payer: false, invoice_note: '', pohoda_cash_account: '', pohoda_predkontace: '', pohoda_predkontace_prijate: '', pohoda_predkontace_repre: '', gdrive_root_folder_id: '' }, ...FIRMA_SLOUPCE)} WHERE id = ${f.nastaveniId}`;
+  const firmaPlna = () => sql`UPDATE company_settings SET ${sql({ name: `Fi ${r}`, ico: '01', dic: 'CZ02', address: 'A3', city: 'C4', zip: 'Z5', country: 'Polsko', phone: '+6', email: 'e7@example.invalid', bank_account: 'B8', bank_name: 'N9', iban: 'I10', swift: 'S11', vat_payer: true, invoice_note: 'P12\nP13', pohoda_cash_account: 'K14', pohoda_predkontace: 'Q15', pohoda_predkontace_prijate: 'Q16', pohoda_predkontace_uctenek: { PHM: { zavazek: 'PHM', pokladna: '10Pv' }, 'IT & Software': { zavazek: 'Q17' } }, pohoda_vymereni_dph: true, gdrive_root_folder_id: 'G18' }, ...FIRMA_SLOUPCE)} WHERE id = ${f.nastaveniId}`;
+  const firmaPrazdna = () => sql`UPDATE company_settings SET ${sql({ name: `Fi2 ${r}`, ico: '', dic: '', address: '', city: '', zip: '', country: '', phone: '', email: '', bank_account: '', bank_name: '', iban: '', swift: '', vat_payer: false, invoice_note: '', pohoda_cash_account: '', pohoda_predkontace: '', pohoda_predkontace_prijate: '', pohoda_predkontace_uctenek: {}, pohoda_vymereni_dph: false, gdrive_root_folder_id: '' }, ...FIRMA_SLOUPCE)} WHERE id = ${f.nastaveniId}`;
   for (const tab of ['zakladni', 'fakturace', 'pohoda', 'disk']) {
     test(`Nastavení firmy, ${tab}: plátce a všechny sloupce vyplněné`, () => kolo(`/nastaveni/firma?tab=${tab}&upravit=1`, radek('company_settings', f.nastaveniId), { pripravit: firmaPlna }));
     const ocekavane = tab === 'zakladni' ? { country: 'Česká republika' } : tab === 'pohoda' ? { pohoda_cash_account: 'Pokladna' } : {};

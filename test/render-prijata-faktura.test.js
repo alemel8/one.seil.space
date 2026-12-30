@@ -135,7 +135,7 @@ test('předkontace z POHODY: vlastní zkratka, jinak vzor z předchozí faktury 
   let html = await vykresli({ vzorPohody });
   assert.match(html, /<div class="pole-hodnota pole-mono">11Fp \(jako PF26-0121\)<\/div>/, 'předkontace ze vzoru i s dokladem, odkud je');
   assert.match(html, /<div class="pole-hodnota pole-mono">bez \(jako PF26-0121\)<\/div>/, 'členění ze vzoru');
-  assert.match(html, /name="pohoda_predkontace" form="formFaktura" placeholder="11Fp" maxlength="20"/, 'vstup zůstane prázdný, vzor jen jako placeholder');
+  assert.match(html, /name="pohoda_predkontace" form="formFaktura" placeholder="11Fp" maxlength="19"/, 'vstup zůstane prázdný, vzor jen jako placeholder');
 
   html = await vykresli({ invoice: { ...invoice, pohoda_predkontace: '13Fp', pohoda_cleneni_dph: 'PD' }, vzorPohody: null });
   assert.match(html, /<div class="pole-hodnota pole-mono">13Fp<\/div>/);

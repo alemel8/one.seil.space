@@ -3,6 +3,8 @@ import { renderInvoicePdf } from '../pdf.js';
 import { sendInvoiceEmail, sendReminderEmail, sendSouhrnnaUpominka, predmetFaktury, sendDobropisEmail } from '../email.js';
 import { brandForShopId } from '../brand.js';
 import { buildPohodaXml } from '../pohoda.js';
+import { czkSql, doplnProPohodu, sPolozkami } from '../pohoda-doklady.js';
+import { nastaveniPohody } from '../pohoda-uctovani.js';
 import { historiePredkontaci, najdiVzor } from '../pohoda-vzor.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -84,18 +86,18 @@ export function seznamVydanehoDokladu(invoice) {
 }
 
 // Nárok na odpočet DPH: checkbox chodí z prohlížeče jen zaškrtnutý.
-// U reprezentace ho zákon nepřipouští (§ 72 odst. 4 ZDPH), proto ho
+// U reprezentace ho zákon nepřipouští (§ 72 ZDPH), proto ho
 // formulář nabízí vypnout a export pak celou částku hodí do nákladů.
 function vatDeductibleFrom(body) {
   return ['on', '1', 'true'].includes(String(body.vat_deductible ?? ''));
 }
 
 // Zkratka předkontace nebo členění DPH z POHODY (migrace 050). Export ji
-// stejně zkrátí na 20 znaků (src/pohoda.js), tak ať detail ukazuje, co odejde.
+// stejně zkrátí na 19 znaků (src/pohoda.js), tak ať detail ukazuje, co odejde.
 // Routy ji ukládají jen, když ji formulář posílá: starší formulář bez pole
 // ji nesmí smazat.
 export function zkratkaPohody(v) {
-  return String(v ?? '').trim().slice(0, 20);
+  return String(v ?? '').trim().slice(0, 19);
 }
 
 // Faktura u odměny pletařky (src/doklad-odmeny.js): kód do adresy → věta.
@@ -630,6 +632,9 @@ export async function odesliUpominkyHromadne(sql, { invoices, uroven = 'auto', u
   return pocty;
 }
 
+/** Odběratel na dokladu k objednávce: s IČO firma, kterou chce doklad i kontrolní hlášení, jinak jméno zákazníka. */
+const jmenoOdberatele = (o) => (String(o.ic || '').trim() && String(o.company || '').trim()) || `${o.first_name} ${o.last_name}`.trim() || o.company || '';
+
 // ── Generování čísla z číselné řady ──────────────────────────
 
 // Výchozí číselná řada podle eshopu, ze kterého objednávka přišla
@@ -735,7 +740,7 @@ export async function generateProformaForOrder(sql, order, { now = new Date() } 
       ${number}, 'Nezaplacena',
       ${order.shop_id}, ${order.id},
       ${order.crm_contact_id || null}, ${order.crm_company_id || null},
-      ${`${order.first_name} ${order.last_name}`.trim() || order.company || ''},
+      ${jmenoOdberatele(order)},
       ${order.ic || ''}, ${order.dic || ''},
       ${[order.address, order.zip + ' ' + order.city].filter(Boolean).join(', ')},
       ${base}, ${vatAmt}, ${totalWithVat},
@@ -799,7 +804,7 @@ export async function generateInvoiceForOrder(sql, order, { fromProforma, now = 
       ${number}, ${status}, ${paidDate}, ${taxableDate},
       ${order.shop_id}, ${order.id},
       ${order.crm_contact_id || null}, ${order.crm_company_id || null}, ${fromProforma?.id || null},
-      ${`${order.first_name} ${order.last_name}`.trim() || order.company || ''},
+      ${jmenoOdberatele(order)},
       ${order.ic || ''}, ${order.dic || ''},
       ${[order.address, order.zip + ' ' + order.city].filter(Boolean).join(', ')},
       ${base}, ${vatAmt}, ${totalWithVat},
@@ -2376,25 +2381,25 @@ export default async function invoicesRoutes(fastify) {
   // ── POHODA XML export ─────────────────────────────────────────
   //
   // Vydané i přijaté faktury jedou stejnou cestou – liší se jen typem dokladu,
-  // předkontací a jménem souboru. Storno doklady do účetnictví nepatří,
-  // proto se do balíčku nedostanou ani při exportu „všeho“.
+  // předkontací a jménem souboru. Storno doklady do účetnictví nepatří. Bez
+  // výběru jdou jen doklady, které v POHODĚ ještě nejsou.
   async function exportPohodaInvoices(request, reply, { type, filename, note }) {
     const ids = [].concat(request.body?.ids || []).map(String).filter(Boolean);
-    // Omezený na e-shopy exportuje jen doklady svých e-shopů (src/rozsah-eshopu.js).
-    const vidi = vRozsahu(sql, request.user, sql`shop_id`);
     // Dobropisy (opravné daňové doklady, migrace 100) jdou s vydanými, s číslem
-    // opravované faktury pro párový symbol (src/pohoda.js).
-    const typy = type === 'issued' ? ['issued', 'dobropis'] : [type];
-    const sloupce = sql`*, (SELECT o.number FROM accounting_invoices o WHERE o.id = accounting_invoices.opravuje_invoice_id) AS opravuje_number,
-      (SELECT o.doklad_k_platbe FROM accounting_invoices o WHERE o.id = accounting_invoices.opravuje_invoice_id) AS opravuje_platbu`;
-    const invoices = ids.length > 0
-      ? await sql`SELECT ${sloupce} FROM accounting_invoices WHERE type = ANY(${typy}) AND id = ANY(${ids}) AND status <> 'Storno' AND ${vidi} ORDER BY issue_date DESC`
-      : await sql`SELECT ${sloupce} FROM accounting_invoices WHERE type = ANY(${typy}) AND status <> 'Storno' AND ${vidi} ORDER BY issue_date DESC`;
+    // opravované faktury pro párový symbol. Omezený na e-shopy exportuje jen
+    // doklady svých e-shopů (src/rozsah-eshopu.js).
+    const invoices = await doplnProPohodu(sql, await sPolozkami(sql, await sql`
+      SELECT i.*, ${czkSql(sql)}, o.number AS opravuje_number, COALESCE(o.doklad_k_platbe, FALSE) AS opravuje_platbu
+        FROM accounting_invoices i LEFT JOIN accounting_invoices o ON o.id = i.opravuje_invoice_id
+       WHERE i.type = ANY(${type === 'issued' ? ['issued', 'dobropis'] : [type]}) AND i.status <> 'Storno'
+         AND ${ids.length ? sql`i.id = ANY(${ids})` : sql`NOT i.pohoda_v_evidenci AND i.pohoda_exported_at IS NULL`}
+         AND ${vRozsahu(sql, request.user, sql`i.shop_id`)}
+       ORDER BY i.issue_date DESC`));
 
     const plain = txt => reply.code(400).type('text/plain; charset=utf-8').send(txt);
 
     if (invoices.length === 0) {
-      return plain('Není co exportovat – vybrané faktury jsou ve stavu Storno nebo žádné neexistují.');
+      return plain('Není co exportovat – vybrané faktury jsou ve stavu Storno nebo už všechny odešly.');
     }
 
     const issuer = await getIssuer(sql);
@@ -2402,36 +2407,11 @@ export default async function invoicesRoutes(fastify) {
       return plain('Chybí IČO firmy – POHODA bez něj nepozná účetní jednotku. Doplňte jej v Nastavení firmy na záložce Základní údaje.');
     }
 
-    // Položky jedním dotazem – přijaté faktury je většinou nemají a i tak
-    // se do balíčku vejdou jako jeden souhrnný řádek.
-    const invoiceIds = invoices.map(i => i.id);
-    const items = await sql`
-      SELECT * FROM accounting_invoice_items WHERE invoice_id = ANY(${invoiceIds}) ORDER BY id
-    `;
-    const byInvoice = new Map();
-    for (const it of items) {
-      if (!byInvoice.has(it.invoice_id)) byInvoice.set(it.invoice_id, []);
-      byInvoice.get(it.invoice_id).push(it);
-    }
-
-    // Doklad bez zkratek z POHODY je převezme z posledního dokladu téhož partnera.
-    const historie = invoices.some(inv => !inv.pohoda_predkontace) ? await historiePredkontaci(sql, type) : [];
-    const vzor = inv => (inv.pohoda_predkontace ? null : najdiVzor(inv, historie));
-
-    const xml = buildPohodaXml(
-      invoices.map(inv => ({ ...inv, _items: byInvoice.get(inv.id) || [], _vzor: vzor(inv) })),
-      {
-        ico:                 issuer.ico,
-        predkontaceReceived: issuer.pohoda_predkontace_prijate || '',
-        predkontaceNoVat:    issuer.pohoda_predkontace_repre   || '',
-        predkontaceIssued:   issuer.pohoda_predkontace_vydane  || '',
-        predkontaceAdvance:  issuer.pohoda_predkontace_zalohy  || '',
-        note,
-      },
-    );
+    // Vyměření DPH ze zahraničí jde jen v uzávěrce, ta si pamatuje, ke kterým fakturám ho poslala.
+    const xml = buildPohodaXml(invoices, { ...nastaveniPohody(issuer), vymereni: false, note });
 
     // Datum exportu drží seznam, aby bylo poznat, co už účetní jednou dostala
-    await sql`UPDATE accounting_invoices SET pohoda_exported_at = NOW() WHERE id = ANY(${invoiceIds})`;
+    await sql`UPDATE accounting_invoices SET pohoda_exported_at = NOW() WHERE id = ANY(${invoices.map(i => i.id)})`;
 
     reply.header('Content-Type', 'application/xml; charset=utf-8');
     reply.header('Content-Disposition', `attachment; filename="${filename}"`);

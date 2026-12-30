@@ -43,7 +43,7 @@ const ZNACKY = '<b>Jana</b> & "syn" <script>alert(1)</script>';
 describe('text dokladu', () => {
   const issuer = { name: 'Firma s.r.o.', ico: '12345678', dic: 'CZ12345678', address: 'Ulice 1', zip: '110 00', city: 'Praha', country: '' };
   const odmena = (data = {}) => ({
-    druh: 'doklad', cislo: 'OD27-0001', vs: '99270001', castka: '1500.00', k_vyplate: '1500.00', duvod: 'Tajný důvod', predmet: 'Upletení kusu z příze objednatele: čepice, 1 kus',
+    druh: 'doklad', cislo: 'OD27-0001', vs: '97270001', castka: '1500.00', k_vyplate: '1500.00', duvod: 'Tajný důvod', predmet: 'Upletení kusu z příze objednatele: čepice, 1 kus',
     poptavka_cislo: 'POP27-0012', predano: '2027-03-04', vystaveno: '2027-03-22', splatnost: '2027-04-03',
     prijemce: { ...UDAJE, ico: '', platceDph: false, zivnost: null, ujednano: null }, ...data,
   });
@@ -63,7 +63,7 @@ describe('text dokladu', () => {
       'Zakázka POP27-0012, smlouva potvrzená 5. 1. 2027',
       'Předmět Upletení kusu z příze objednatele: čepice, 1 kus',
       'Částka 1 500 Kč Dílo předáno 4. 3. 2027 Vystaveno 22. 3. 2027 Splatnost 3. 4. 2027',
-      'Platba převodem na účet zhotovitele končící 5399/0800, variabilní symbol 99270001',
+      'Platba převodem na účet zhotovitele končící 5399/0800, variabilní symbol 97270001',
       'Schválil a zaúčtoval Olga Obsluhová, 22. 3. 2027 v 10:15',
       'Zhotovitel nejedná jako podnikatel. Z odměny se nesráží daň ani pojistné.',
       'Firma s.r.o. · IČO 12345678 · DIČ CZ12345678',

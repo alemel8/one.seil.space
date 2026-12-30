@@ -80,18 +80,19 @@
     <div class="card-body" style="display:grid;grid-template-columns:1fr 1fr;gap:16px;">
       <%- include('../../includes/pole', { pole: { label: 'IČO účetní jednotky', value: company.ico, stale: true, tridaHodnoty: 'pole-mono', styl: 'grid-column:1/-1',
         hint: 'Mění se na záložce Základní údaje. Musí přesně odpovídat IČO účetní jednotky otevřené v POHODĚ, jinak import balíček odmítne.' } }) %>
-      <%- include('../../includes/pole', { pole: { label: 'Pokladna v POHODĚ', name: 'pohoda_cash_account', value: company.pohoda_cash_account || 'Pokladna', maxlength: 20, placeholder: 'Pokladna',
-        hint: 'Přesný název pokladny z agendy Pokladna, kam se účtenky naimportují.' } }) %>
-      <%- include('../../includes/pole', { pole: { label: 'Předkontace účtenek v pokladně', name: 'pohoda_predkontace', value: company.pohoda_predkontace, maxlength: 20, placeholder: 'např. 3Vd',
-        hint: 'Volitelné. Prázdné = POHODA nastaví „Nevím“.' } }) %>
-      <%- include('../../includes/pole', { pole: { label: 'Předkontace přijatých faktur a závazků', name: 'pohoda_predkontace_prijate', value: company.pohoda_predkontace_prijate, maxlength: 20, placeholder: 'např. 1Pf',
-        hint: 'Pro přijaté faktury a účtenky placené kartou nebo převodem (agenda Ostatní závazky). Předkontace z dokladu má přednost.' } }) %>
-      <%- include('../../includes/pole', { pole: { label: 'Předkontace vydaných faktur', name: 'pohoda_predkontace_vydane', value: company.pohoda_predkontace_vydane, maxlength: 20, placeholder: 'např. 5Fv',
-        hint: 'Pro faktury a dobropisy, u kterých One SEIL nemá vzor z předchozího dokladu zákazníka (hlavně e-shopy).' } }) %>
-      <%- include('../../includes/pole', { pole: { label: 'Předkontace dokladů k přijaté platbě', name: 'pohoda_predkontace_zalohy', value: company.pohoda_predkontace_zalohy, maxlength: 20, placeholder: 'účet záloh 324',
+      <%- include('../../includes/pole', { pole: { label: 'Pokladna v POHODĚ', name: 'pohoda_cash_account', value: company.pohoda_cash_account || 'Pokladna', maxlength: 19, placeholder: 'např. HP',
+        hint: 'Zkratka pokladny z agendy Pokladna, kam jdou účtenky placené hotově.' } }) %>
+      <%- include('../../includes/pole', { pole: { label: 'Předkontace účtenek v pokladně', name: 'pohoda_predkontace', value: company.pohoda_predkontace, maxlength: 19, placeholder: 'např. 12Pv',
+        hint: 'Pro hotovostní účtenky s odpočtem DPH, jejichž kategorie zkratku níže nemá. Prázdné = výchozí předkontace v POHODĚ.' } }) %>
+      <%- include('../../includes/pole', { pole: { label: 'Předkontace přijatých faktur', name: 'pohoda_predkontace_prijate', value: company.pohoda_predkontace_prijate, maxlength: 19, placeholder: 'např. 7Fp',
+        hint: 'Pro faktury bez vlastní zkratky, u kterých ji One SEIL nenajde ani na předchozí faktuře dodavatele.' } }) %>
+      <%- include('../../includes/pole', { pole: { label: 'Předkontace vydaných faktur', name: 'pohoda_predkontace_vydane', value: company.pohoda_predkontace_vydane, maxlength: 19, placeholder: 'např. 5Fv',
+        hint: 'Pro faktury a dobropisy bez vzoru v předchozím dokladu zákazníka, hlavně z e-shopů.' } }) %>
+      <%- include('../../includes/pole', { pole: { label: 'Předkontace dokladů k přijaté platbě', name: 'pohoda_predkontace_zalohy', value: company.pohoda_predkontace_zalohy, maxlength: 19, placeholder: 'zkratka z POHODY',
         hint: 'Doklady ke zrušeným zaplaceným objednávkám a jejich dobropisy. Zkratku sdělí účetní, prázdné = jako vydané faktury.' } }) %>
-      <%- include('../../includes/pole', { pole: { label: 'Předkontace bez nároku na odpočet DPH', name: 'pohoda_predkontace_repre', value: company.pohoda_predkontace_repre, maxlength: 20, placeholder: 'např. 513Repre',
-        hint: 'Doklady na reprezentaci (§ 72 odst. 4 ZDPH) jdou do exportu s členěním „Nezahrnovat do DPH“ v plné výši včetně DPH; tahle předkontace je přebije, typicky na 513.' } }) %>
+      <%- include('../../includes/pole', { pole: { label: 'Vyměření DPH ze zahraničí', name: 'pohoda_vymereni_dph', typ: 'checkbox', value: company.pohoda_vymereni_dph,
+        popisek: 'Posílat v souboru uzávěrky', zobraz: company.pohoda_vymereni_dph ? 'Posílá se v souboru uzávěrky' : 'Dělá účetní v POHODĚ',
+        hint: 'K faktuře ze zahraničí bez DPH přidá dva interní doklady: přiznání daně a odpočet. Zapněte, až je účetní nebude vyrábět průvodcem Vyměření DPH, jinak by v přiznání byly dvakrát.' } }) %>
 
       <div class="form-group" style="grid-column:1/-1;">
         <p style="font-size:13px;color:var(--text-muted);margin:0;padding:10px 12px;background:var(--bg-page);border-radius:var(--radius-sm);">
@@ -99,9 +100,31 @@
           účtenka placená kartou nebo převodem → Ostatní závazky ·
           přijatá faktura → Přijaté faktury · vydaná faktura → Vydané faktury.
           Evidenční čísla přijatých dokladů přiděluje POHODA z vlastních číselných řad,
-          číslo od dodavatele jde do pole Doklad.
+          číslo od dodavatele jde do pole Doklad. Zkratku, kterou POHODA nezná, nahradí svou výchozí a upozorní na to v protokolu importu.
         </p>
       </div>
+    </div>
+  </div>
+  <div class="card" style="margin-top:20px;">
+    <div class="card-header"><strong>Předkontace účtenek podle kategorie</strong></div>
+    <div class="card-body" style="padding-bottom:0;">
+      <p style="margin:0 0 16px;font-size:13px;color:var(--text-muted);">Zkratka platí v POHODĚ jen ve své agendě, proto má účtenka placená kartou nebo převodem jinou než hotovostní. Bez zkratky zůstane závazek v POHODĚ nezaúčtovaný, pokladní doklad dostane předkontaci účtenek v pokladně.</p>
+    </div>
+    <div class="table-wrapper" style="border:none;border-radius:0;">
+      <table class="data-table" style="min-width:0;">
+        <thead><tr><th>Kategorie</th><th>Ostatní závazky</th><th>Pokladna</th></tr></thead>
+        <tbody>
+          <% KATEGORIE_UCTENEK.forEach((kategorie, i) => { %>
+          <tr>
+            <td><%= kategorie %></td>
+            <% [['zavazek', 'Ostatní závazky'], ['pokladna', 'Pokladna']].forEach(([agenda, popisek]) => { %>
+            <td><%- include('../../includes/pole', { pole: { label: `${kategorie}: ${popisek}`, skrytyPopisek: true, name: poleUctenek(kategorie, agenda), id: `uctenky-${agenda}-${i}`,
+              value: company.pohoda_predkontace_uctenek?.[kategorie]?.[agenda], maxlength: 19, tridaHodnoty: 'pole-mono' } }) %></td>
+            <% }) %>
+          </tr>
+          <% }) %>
+        </tbody>
+      </table>
     </div>
   </div>
   <%- include('../../includes/upravit', { paticka: true, formular, urlZpet }) %>

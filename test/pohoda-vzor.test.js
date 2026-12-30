@@ -26,7 +26,7 @@ const historie = [
 
 test('Anthropic z Disku najde předchozí fakturu podle začátku názvu', () => {
   const vzor = najdiVzor(prijata('Anthropic, PBC', 'IM69EW9T-0034'), historie);
-  assert.deepEqual(vzor, { predkontace: '11Fp', cleneni: 'bez', cislo: 'PF26-0121' });
+  assert.deepEqual(vzor, { predkontace: '11Fp', cleneni: 'bez', cislo: 'PF26-0121', ruzne: false });
 });
 
 test('jiný název, ale stejná předpona čísla ze Stripe', () => {
@@ -59,7 +59,7 @@ test('faktura ze zahraničí bez DPH převezme jen členění, které ji nechá 
   const nova = prijata('Meta Platforms Ireland Limited', 'FBADS-1', { supplier_dic: 'IE1234567AB' });
   for (const [cleneni, prevezme] of [['bez', 'bez'], ['PN', 'PN'], ['PD', ''], ['PKslRegEU', '']]) {
     const vzor = najdiVzor(nova, [zPohody(nova.supplier, '261100200', 'X', '7Fp', cleneni)]);
-    assert.deepEqual(vzor, { predkontace: '7Fp', cleneni: prevezme, cislo: '261100200' }, cleneni);
+    assert.deepEqual(vzor, { predkontace: '7Fp', cleneni: prevezme, cislo: '261100200', ruzne: false }, cleneni);
   }
 });
 
@@ -70,6 +70,32 @@ test('vydaná faktura hledá podle odběratele a jen mezi vydanými', () => {
   const nova = { id: 'b', type: 'issued', number: '21260027', client_name: 'Lasvit', client_ico: '27129121', vat_amount: 0 };
   assert.equal(najdiVzor(nova, vydane)?.predkontace, 'L');
   assert.equal(najdiVzor(nova, historie), null);
+});
+
+test('víc předkontací téhož partnera: přednost má doklad pro týž e-shop, u vydaných z téže řady', () => {
+  const top = (number, shop_id, predkontace) => zPohody('TOP Distribution s.r.o.', number, number, predkontace, 'PD', { supplier_ico: '01546449', vat_amount: 21, shop_id });
+  const dodavky = [top('261100160', null, 'operativni'), top('261100155', 4, '7Fp')];
+  const nova = (shop_id) => prijata('TOP Distribution s.r.o.', 'N1', { supplier_ico: '01546449', vat_amount: 21, shop_id });
+  assert.equal(najdiVzor(nova(4), dodavky).predkontace, '7Fp', 'zboží pro e-shop, i když je leasing novější');
+  assert.equal(najdiVzor(nova(null), dodavky).predkontace, 'operativni');
+  assert.equal(najdiVzor(nova(5), dodavky).predkontace, 'operativni', 'jiný e-shop: poslední doklad partnera');
+
+  const vydana = (number, predkontace, navic = {}) => ({ id: number, type: 'issued', number, client_name: 'GrapeNet s.r.o.', client_ico: '11223344', vat_amount: 21, pohoda_predkontace: predkontace, pohoda_cleneni_dph: 'UD', ...navic });
+  const vydane = [vydana('23260004', '2Fv'), vydana('21260020', 'IT')];
+  assert.equal(najdiVzor(vydana('21260029', ''), vydane).predkontace, 'IT');
+  assert.equal(najdiVzor(vydana('260400004', '', { opravuje_number: '21260020' }), vydane).predkontace, 'IT', 'dobropis podle opravované faktury');
+  assert.equal(najdiVzor(vydana('25260001', ''), vydane).predkontace, '2Fv', 'jiná řada: poslední doklad');
+  assert.equal(najdiVzor(vydana('2612003', '', { shop_id: 5 }), vydane), null, 'zákazník e-shopu patří pod výchozí předkontaci e-shopů');
+});
+
+test('různé předkontace posledních pěti dokladů: vzor je jen odhad', () => {
+  const alza = (n, predkontace, shop_id = null) => zPohody('Alza.cz a.s.', `2611000${n}`, `F${n}`, predkontace, 'PD', { supplier_ico: '27082440', vat_amount: 21, shop_id });
+  const nova = prijata('Alza.cz a.s.', 'N1', { supplier_ico: '27082440', vat_amount: 21 });
+  const stejne = [60, 59, 58, 57, 56].map((n) => alza(n, '6Fp'));
+  assert.equal(najdiVzor(nova, stejne).ruzne, false);
+  assert.equal(najdiVzor(nova, [...stejne, alza(40, '501107/321101')]).ruzne, false, 'starší doklady nerozhodují');
+  assert.deepEqual(najdiVzor(nova, [alza(61, '6Fp'), alza(60, '7Fp')]), { predkontace: '6Fp', cleneni: 'PD', cislo: '261100061', ruzne: true });
+  assert.equal(najdiVzor({ ...nova, shop_id: 4 }, [alza(61, '6Fp'), alza(60, '7Fp', 4)]).ruzne, false, 'doklady pro jiný účel nerozhodují');
 });
 
 test('doklad sám sobě vzorem není', () => {

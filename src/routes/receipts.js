@@ -1,5 +1,7 @@
 import { getDb } from '../db.js';
-import { buildPohodaXml, PAYMENT_METHODS, isCashReceipt } from '../pohoda.js';
+import { buildPohodaXml } from '../pohoda.js';
+import { doplnProPohodu } from '../pohoda-doklady.js';
+import { PAYMENT_METHODS, hotoveVCiziMene, isCashReceipt, nastaveniPohody } from '../pohoda-uctovani.js';
 import { saveAttachment, deleteAttachment, isSupportedMime, markMissingAttachments } from '../attachments.js';
 import { rezimUprav } from '../upravy.js';
 import { jenDatum } from '../prazsky-cas.js';
@@ -8,7 +10,7 @@ import { bezpecnyNavrat } from '../navrat.js';
 import { bezVzorce, bunkaCsv } from '../csv.js';
 import { filtrDokladu, podminkyFiltru } from '../filtr-dokladu.js';
 import {
-  KATEGORIE_ODMEN, KODY_DOKLADU_ODMENY, STAVY_UCTENKY_ODMENY, VETY_DOKLADU_ODMENY, meniZamcene, symbolOdmenySql, vazbaUctenky, vazbaUctenkySql,
+  KATEGORIE_ODMEN, KODY_DOKLADU_ODMENY, STAVY_UCTENKY_ODMENY, VETY_DOKLADU_ODMENY, meniZamcene, vazbaUctenky, vazbaUctenkySql,
 } from '../doklad-odmeny.js';
 import { zkratkaPohody } from './invoices.js';
 import Anthropic from '@anthropic-ai/sdk';
@@ -17,9 +19,9 @@ export const STATUSES = ['Nezaúčtována', 'Zaúčtována', 'Storno'];
 export const CATEGORIES = ['Kancelář', 'Cestovné', 'PHM', 'Stravné', 'Reprezentace',
                     'IT & Software', 'Marketing', 'Provoz', KATEGORIE_ODMEN, 'Ostatní'];
 
-// Kategorie, u kterých zákon nárok na odpočet DPH nepřipouští
-// (§ 72 odst. 4 ZDPH – náklady na reprezentaci, pohoštění, dary).
-export const NO_VAT_CATEGORIES = ['Reprezentace'];
+// Kategorie bez odpočtu DPH: reprezentaci ho zákon nepřipouští (§ 72 ZDPH,
+// pohoštění a dary), restaurace účtuje účetní v POHODĚ stejně.
+export const NO_VAT_CATEGORIES = ['Reprezentace', 'Stravné'];
 
 /** DIČ dodavatele z formuláře bez mezer, prázdné = null. */
 const dicZ = (b) => String(b.vendor_dic || '').replace(/\s+/g, '').toUpperCase().slice(0, 18) || null;
@@ -33,7 +35,7 @@ const CHYBY_DETAILU = {
   [KODY_DOKLADU_ODMENY.prirazeny]: VETY_DOKLADU_ODMENY.prirazeny,
 };
 
-// Nárok na odpočet: u reprezentace ho nelze uplatnit, jinak rozhoduje uživatel.
+// Nárok na odpočet: u reprezentace a stravného se neuplatňuje, jinak rozhoduje uživatel.
 // Checkbox se z prohlížeče posílá jen když je zaškrtnutý, proto 'on'/'1'/'true'.
 function vatDeductibleFrom(body) {
   if (NO_VAT_CATEGORIES.includes(body.category)) return false;
@@ -395,18 +397,23 @@ Kategorie PHM použij u nákupu pohonných hmot, Reprezentace u pohoštění, ob
   // Hotovostní účtenka jde do pokladny, účtenka placená kartou nebo převodem
   // do ostatních závazků – z pokladny ji účetní stejně vyhazuje, protože
   // peníze odešly z účtu. Rozřazení řeší buildPohodaXml podle payment_method.
+  // Bez výběru jdou jen účtenky, které ještě neodešly.
   fastify.post('/ucetnictvi/uctenky/pohoda-xml', async (request, reply) => {
     const ids = [].concat(request.body?.ids || []).map(Number).filter(Boolean);
-    // Doklad o odměně pletařky se platí pod symbolem odměny, ne pod svým číslem.
-    const sloupce = sql`*, ${symbolOdmenySql(sql, sql`receipts.id`)} AS vs_odmeny`;
-    const receipts = ids.length > 0
-      ? await sql`SELECT ${sloupce} FROM receipts WHERE id = ANY(${ids}) AND status <> 'Storno' ORDER BY receipt_date DESC`
-      : await sql`SELECT ${sloupce} FROM receipts WHERE status <> 'Storno' ORDER BY receipt_date DESC`;
+    const receipts = (ids.length > 0
+      ? await sql`SELECT * FROM receipts WHERE id = ANY(${ids}) AND status <> 'Storno' ORDER BY receipt_date DESC`
+      : await sql`SELECT * FROM receipts WHERE status <> 'Storno' AND pohoda_exported_at IS NULL ORDER BY receipt_date DESC`
+    ).map(r => ({ ...r, _type: 'receipt' }));
 
     const plain = txt => reply.code(400).type('text/plain; charset=utf-8').send(txt);
 
     if (receipts.length === 0) {
-      return plain('Není co exportovat – vybrané účtenky jsou ve stavu Storno nebo žádné neexistují.');
+      return plain('Není co exportovat – vybrané účtenky jsou ve stavu Storno nebo už všechny odešly.');
+    }
+
+    const cizi = receipts.filter(hotoveVCiziMene);
+    if (cizi.length) {
+      return plain(`Účtenka v cizí měně placená hotově do korunové pokladny nejde: ${cizi.map(r => r.internal_number || r.vendor).join(', ')}. Přepište ji na koruny (cizí DPH bez odpočtu), nebo ji účetní zadá ručně.`);
     }
 
     // IČO určuje účetní jednotku, do které POHODA balíček naimportuje
@@ -415,14 +422,7 @@ Kategorie PHM použij u nákupu pohonných hmot, Reprezentace u pohoštění, ob
       return plain('Chybí IČO firmy – POHODA bez něj nepozná účetní jednotku. Doplňte jej v Nastavení firmy na záložce Základní údaje.');
     }
 
-    const xml = buildPohodaXml(receipts.map(r => ({ ...r, _type: 'receipt' })), {
-      ico:                 company.ico,
-      cashAccount:         company.pohoda_cash_account || 'Pokladna',
-      predkontace:         company.pohoda_predkontace  || '',
-      predkontaceReceived: company.pohoda_predkontace_prijate || '',
-      predkontaceNoVat:    company.pohoda_predkontace_repre   || '',
-      note:                'Účtenky z one.seil.space',
-    });
+    const xml = buildPohodaXml(await doplnProPohodu(sql, receipts), { ...nastaveniPohody(company), note: 'Účtenky z one.seil.space' });
 
     // Datum exportu drží seznam, aby šlo poznat, co už účetní jednou dostala
     await sql`UPDATE receipts SET pohoda_exported_at = NOW() WHERE id = ANY(${receipts.map(r => r.id)})`;

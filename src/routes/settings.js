@@ -23,6 +23,7 @@ import {
 import { adresaAplikace } from '../email.js';
 import { maEmail } from '../pletarky-otazky.js';
 import { zkratkaPohody } from './invoices.js';
+import { CATEGORIES as KATEGORIE_UCTENEK } from './receipts.js';
 
 // Toneráček (ESHOP_S_VLASTNIM_API) jede přes /api/toneracek a jeho klíč pro
 // /api/eshop otevře jen katalog pro web (src/eshop-klice.js).
@@ -96,6 +97,10 @@ const POLE_PLETAREK = [
   ['odmeny_cleneni_dph', zkratkaPohody,               null],
 ];
 
+/** Předkontace účtenek (migrace 122): pole formuláře pro kategorii a agendu POHODY. */
+const AGENDY_UCTENEK = ['zavazek', 'pokladna'];
+const poleUctenek = (kategorie, agenda) => `uctenky_${agenda}_${kategorie}`;
+
 /**
  * Doklady, jejichž čísla řada přiděluje. Objednávky se nekontrolují, čísla mají
  * v shop_orders. Řada dobropisů (migrace 100) se hlídá i proti opravným dokladům
@@ -128,6 +133,7 @@ export default async function settingsRoutes(fastify) {
     return reply.view('pages/settings/company.ejs', {
       pageTitle: 'Nastavení firmy', currentPath: '/nastaveni/firma',
       user: request.user, company: firma,
+      KATEGORIE_UCTENEK, poleUctenek,
       tab, zalozky: ZALOZKY_FIRMY, rady: tab === 'rady' ? await nactiRady(null) : [],
       saved: request.query.saved === '1',
       error: CHYBY_FIRMY[request.query.error] || null,
@@ -189,11 +195,17 @@ export default async function settingsRoutes(fastify) {
 
   fastify.post('/nastaveni/firma/pohoda', async (request, reply) => {
     const b = request.body || {};
-    const pole = ['pohoda_cash_account', 'pohoda_predkontace', 'pohoda_predkontace_prijate', 'pohoda_predkontace_repre', 'pohoda_predkontace_vydane', 'pohoda_predkontace_zalohy'];
-    if (neuplne(b, pole)) return reply.code(400).send('Neúplný formulář');
+    const pole = ['pohoda_cash_account', 'pohoda_predkontace', 'pohoda_predkontace_prijate', 'pohoda_predkontace_vydane', 'pohoda_predkontace_zalohy'];
+    if (neuplne(b, [...pole, ...KATEGORIE_UCTENEK.flatMap(k => AGENDY_UCTENEK.map(a => poleUctenek(k, a)))])) return reply.code(400).send('Neúplný formulář');
+    // Jen vyplněné zkratky: { PHM: { zavazek, pokladna } }, prázdná kategorie se neuloží.
+    const uctenky = KATEGORIE_UCTENEK
+      .map(k => [k, Object.fromEntries(AGENDY_UCTENEK.map(a => [a, textFirmy(b[poleUctenek(k, a)])]).filter(([, zkratka]) => zkratka))])
+      .filter(([, agendy]) => Object.keys(agendy).length);
     await ulozFirmu({
       ...Object.fromEntries(pole.map(k => [k, textFirmy(b[k])])),
       pohoda_cash_account: textFirmy(b.pohoda_cash_account) || 'Pokladna',
+      pohoda_predkontace_uctenek: sql.json(Object.fromEntries(uctenky)),
+      pohoda_vymereni_dph: b.pohoda_vymereni_dph === '1',
     });
     return reply.redirect('/nastaveni/firma?tab=pohoda&saved=1');
   });

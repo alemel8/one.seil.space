@@ -688,10 +688,10 @@ async function cisloDokladu(tx, den) {
 }
 
 /**
- * Variabilní symbol Dokladu o odměně: 99 a číslice jeho čísla. Samotné číslice
+ * Variabilní symbol Dokladu o odměně: 97 a číslice jeho čísla. Samotné číslice
  * (rok a pořadí) mívá i faktura někoho jiného a banka by platbu připsala jí.
  */
-const symbolDokladu = (cislo) => `99${klicVs(cislo)}`;
+const symbolDokladu = (cislo) => `97${klicVs(cislo)}`;
 
 /**
  * Další číslo vyúčtování z vlastní řady pletařky: rok, její číslo v řadě

@@ -668,10 +668,10 @@
             <%- include('../../includes/pole', { pole: { label: 'E-mail pro faktury pletařek', name: 'faktury_email', typ: 'email', value: np.faktury_email,
               zobraz: np.faktury_email ? undefined : 'Nevyplněný: faktury chodí na adresu pro odpovědi e-shopu',
               hint: 'Sem posílají fakturu pletařky, které si ji vystavují samy. Prázdné pole znamená adresu pro odpovědi e-shopu.' } }) %>
-            <%- include('../../includes/pole', { pole: { label: 'Předkontace odměn v POHODĚ', name: 'odmeny_predkontace', value: np.odmeny_predkontace, maxlength: 20,
+            <%- include('../../includes/pole', { pole: { label: 'Předkontace odměn v POHODĚ', name: 'odmeny_predkontace', value: np.odmeny_predkontace, maxlength: 19,
               zobraz: np.odmeny_predkontace ? undefined : 'Nevyplněná: jako ostatní doklady',
               hint: 'Zkratka z POHODY pro doklady o odměně, řekne ji účetní. Platí pro nové doklady, vystavené se nezmění.' } }) %>
-            <%- include('../../includes/pole', { pole: { label: 'Členění DPH odměn v POHODĚ', name: 'odmeny_cleneni_dph', value: np.odmeny_cleneni_dph, maxlength: 20,
+            <%- include('../../includes/pole', { pole: { label: 'Členění DPH odměn v POHODĚ', name: 'odmeny_cleneni_dph', value: np.odmeny_cleneni_dph, maxlength: 19,
               zobraz: np.odmeny_cleneni_dph ? undefined : 'Nevyplněné: jako ostatní doklady',
               hint: 'Zkratka z POHODY pro doklady o odměně, řekne ji účetní. Platí pro nové doklady, vystavené se nezmění.' } }) %>
             <% } %>

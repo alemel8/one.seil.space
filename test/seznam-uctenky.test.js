@@ -223,10 +223,12 @@ describe('seznam účtenek', { skip: PRESKOCIT }, () => {
       }));
       assert.ok(obsah >= modal - 1, `náhled s formulářem vyplní modal (${obsah} z ${modal} px)`);
 
-      // Kód za místem starého pádu: nápověda k úhradě a zámek odpočtu u reprezentace.
-      await page.select('#rcCategory', 'Reprezentace');
-      assert.equal(await page.$eval('#rcVatDeductible', el => el.disabled), true);
-      assert.ok((await page.$eval('#rcUhradaHint', el => el.textContent)).includes('odpočet DPH nelze uplatnit'));
+      // Kód za místem starého pádu: nápověda k úhradě a zámek odpočtu u reprezentace a stravného.
+      for (const kategorie of ['Reprezentace', 'Stravné']) {
+        await page.select('#rcCategory', kategorie);
+        assert.equal(await page.$eval('#rcVatDeductible', el => el.disabled), true, kategorie);
+        assert.ok((await page.$eval('#rcUhradaHint', el => el.textContent)).includes('odpočet DPH neuplatňuje'), kategorie);
+      }
       await page.select('#rcCategory', 'Ostatní');
       await page.select('#rcPayment', 'Karta');
       assert.ok((await page.$eval('#rcUhradaHint', el => el.textContent)).includes('Ostatních závazků'));

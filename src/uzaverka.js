@@ -11,33 +11,35 @@
  * Každý doklad odejde jednou. Co už v POHODĚ je (import, dřívější export,
  * platná uzávěrka), se vynechá. Doklad ze starších měsíců, který ještě
  * neodešel, je opozdilý:
- *   - přijatá faktura s odpočtem, i ze zahraničí k samovyměření, se uplatní
- *     v tomto měsíci (`_uplatnit`), do kontrolního hlášení jde s původním DUZP,
+ *   - přijatá faktura nebo účtenka s odpočtem, i faktura ze zahraničí
+ *     k samovyměření, se uplatní v tomto měsíci (`_uplatnit`), do kontrolního
+ *     hlášení jde s původním DUZP,
  *   - ostatní zůstávají ve svém měsíci a uzávěrka upozorní na dodatečné
  *     přiznání.
  *
  * Kontroly nic neopravují. Úroveň `chyba` znamená špatné DPH nebo hlášení
  * a vytvoření souboru chce výslovné potvrzení, `varovani` je k posouzení.
  *
- * Zálohové faktury a interní doklady se do souboru nedávají: DPH neovlivní
+ * Zálohové faktury a interní doklady výplat se do souboru nedávají: DPH neovlivní
  * a bez předkontací účetní by v POHODĚ vznikly nezaúčtované. Stránka je jen
- * vyjmenuje.
+ * vyjmenuje. Výjimkou jsou interní doklady Vyměření DPH (src/samovymereni.js).
  */
 
 import crypto from 'node:crypto';
-import { buildPohodaXml, isCashReceipt, isVatDeductible, kSamovymereni, menaKod, zahranicniDodavatel } from './pohoda.js';
-import { historiePredkontaci, najdiVzor } from './pohoda-vzor.js';
-import { jenDatum, prazskeDatum, pridejDny } from './prazsky-cas.js';
+import { buildPohodaXml } from './pohoda.js';
+import { czkSql, denDphSql, doplnProPohodu, sPolozkami } from './pohoda-doklady.js';
+import {
+  LIMIT_KH, bezPredkontace, cleneni, hotoveVCiziMene, isCashReceipt, isVatDeductible, jeVydany, kSamovymereni, menaKod, mimoPriznani,
+  nastaveniPohody, odchylkaSazby, predkontace, zahranicniDodavatel,
+} from './pohoda-uctovani.js';
+import { ceskeDatum, jenDatum, prazskeDatum, pridejDny } from './prazsky-cas.js';
 import { chybiUdaje, prehledSamovymereni } from './samovymereni.js';
-import { dicDoHlaseni, dicNaDoklad } from './staty.js';
+import { dicDoHlaseni, dicNaDoklad, maCiziPredponu } from './staty.js';
 import { jejiFaktura } from './udaje-dodavatele.js';
 import { STAVY_ZAPLACENE_KARTY } from './danovy-doklad.js';
-import { symbolOdmenySql } from './doklad-odmeny.js';
 
 /** Kolik měsíců zpátky se hledají opozdilé doklady. */
 export const OPOZDENE_MESICU = 3;
-/** Nad tuto částku včetně DPH jde doklad do kontrolního hlášení jednotlivě (s DIČ). */
-export const LIMIT_KH = 10_000;
 const ZAMEK_UZAVERKY = 52_120;
 
 export class ChybaUzaverky extends Error {
@@ -68,13 +70,6 @@ export function denDph(d) {
   const duzp = jenDatum(d.taxable_date) ?? vystaveni;
   return d.type === 'dobropis' && vystaveni > duzp ? vystaveni : duzp;
 }
-
-const denDphSql = (sql) => sql`
-  CASE WHEN i.type = 'dobropis' THEN GREATEST(COALESCE(i.taxable_date, i.issue_date), i.issue_date)
-       ELSE COALESCE(i.taxable_date, i.issue_date) END`;
-
-/** Částka faktury `i` v korunách kurzem ČNB, bez kurzu null: limit kontrolního hlášení je v korunách. */
-const czkSql = (sql) => sql`castka_czk(i.total_amount, i.currency, ${denDphSql(sql)})::float8 AS _czk`;
 
 /**
  * Otisk údajů, které jdou do POHODY, u přijaté faktury i to, že patří k samovyměření.
@@ -111,16 +106,10 @@ export const DRUHY = Object.freeze({
 });
 const PORADI = Object.keys(DRUHY);
 
-async function sPolozkami(sql, faktury) {
-  if (!faktury.length) return [];
-  const polozky = await sql`SELECT * FROM accounting_invoice_items WHERE invoice_id = ANY(${faktury.map((f) => f.id)}) ORDER BY id`;
-  const podle = new Map(faktury.map((f) => [f.id, []]));
-  for (const p of polozky) podle.get(p.invoice_id).push(p);
-  return faktury.map((f) => ({ ...f, _items: podle.get(f.id) }));
-}
+const dph = (d) => Number(d.vat_amount || 0) !== 0;
 
-/** Odpočet i samovyměření z přijaté faktury jde uplatnit i v pozdějším měsíci (§ 73 odst. 3 a § 104 odst. 7 ZDPH). */
-const jdeUplatnitPozdeji = (d) => d.type === 'received' && isVatDeductible(d) && (Number(d.vat_amount) !== 0 || kSamovymereni(d));
+/** Odpočet i samovyměření z přijatého dokladu jde uplatnit i v pozdějším měsíci (§ 73 odst. 3 a § 104 odst. 7 ZDPH). */
+const jdeUplatnitPozdeji = (d) => !jeVydany(d) && isVatDeductible(d) && (dph(d) || kSamovymereni(d));
 
 /** Měsíc platné uzávěrky, se kterou doklad odešel do POHODY. */
 const souborSql = (sql, vazba) => sql`(
@@ -148,7 +137,7 @@ export async function dokladyMesice(sql, obdobi) {
                       WHERE u.mesic = ${obdobi.od}::date AND u.zrusena_at IS NULL))
      ORDER BY ${den}, i.created_at, i.id`);
   const uctenky = await sql`
-    SELECT r.*, ${symbolOdmenySql(sql, sql`r.id`)} AS vs_odmeny, castka_czk(r.total_amount, r.currency, r.receipt_date)::float8 AS _czk,
+    SELECT r.*, castka_czk(r.total_amount, r.currency, r.receipt_date - 1)::float8 AS _czk,
            r.pohoda_exported_at IS NOT NULL AS _odeslany, ${souborSql(sql, sql`x.receipt_id = r.id`)} FROM receipts r
      WHERE r.status <> 'Storno' AND r.receipt_date BETWEEN ${obdobi.opozdeneOd}::date AND ${obdobi.do}::date
      ORDER BY r.receipt_date, r.id`;
@@ -185,13 +174,31 @@ function odkazyDodavatelu(vybrane) {
     : { popis: `${prvni.supplier} ${prvni.number ?? ''}`.trim(), url: odkazDokladu(prvni).url }));
 }
 
-const dph = (d) => Number(d.vat_amount || 0) !== 0;
 const nadLimitem = (d) => Math.abs(Number(d._czk ?? d.total_amount ?? 0)) > LIMIT_KH;
 /** Přijatý doklad s odpočtem, který je v kontrolním hlášení jmenovitě, s DIČ dodavatele (B.2). */
 const jmenoviteVHlaseni = (d) => dph(d) && isVatDeductible(d) && nadLimitem(d);
 
-/** Kontroly jednotlivých dokladů, bez databáze. Vrací [{ uroven, kod, text, odkazy }]. */
-export function kontrolyDokladu(doklady) {
+/** O kolik je celková částka vyšší než základ s DPH, v hlavičce nebo v položkách, podle toho, kde je rozdíl větší. */
+function rozdilSouctu(d) {
+  const rozdil = (radky) => Number(d.total_amount || 0) - radky.reduce((s, r) => s + Number(r.amount || 0) + Number(r.vat_amount || 0), 0);
+  const [hlavicka, polozky] = [rozdil([d]), d._items?.length ? rozdil(d._items) : 0];
+  return Math.abs(polozky) > Math.abs(hlavicka) ? polozky : hlavicka;
+}
+/** DPH neodpovídá sazbě. Tolerance je na zaokrouhlení: v korunách 1, v cizí měně 0,05 (1 euro by bylo přes 20 Kč). */
+const sazbaNesedi = (d) => odchylkaSazby(d) > (menaKod(d.currency) === 'CZK' ? 1 : 0.05);
+/** Přijatý doklad, na kterém je kromě zdaněného plnění i částka mimo DPH (platby mobilem na faktuře operátora). DPH k základu sedí. */
+const castMimoDph = (d) => !jeVydany(d) && dph(d) && rozdilSouctu(d) * Math.sign(d.amount) > 1 && !sazbaNesedi(d);
+/** Účtenka ze zahraničí: v cizí měně bez českého DIČ, nebo s cizím DIČ. */
+const ciziUctenka = (d) => {
+  const dic = dicNaDoklad(d.vendor_dic);
+  return !dic.startsWith('CZ') && (Boolean(dic) || maCiziPredponu(d.vendor_dic) || menaKod(d.currency) !== 'CZK');
+};
+
+/**
+ * Kontroly jednotlivých dokladů, bez databáze. `nastaveni` je nastaveniPohody()
+ * ze src/pohoda-uctovani.js. Vrací [{ uroven, kod, text, odkazy }].
+ */
+export function kontrolyDokladu(doklady, nastaveni = {}) {
   const nalezy = [];
   const pridej = (uroven, kod, text, vybrane) => {
     if (vybrane.length) nalezy.push({ uroven, kod, text, odkazy: vybrane.map(odkazDokladu) });
@@ -201,20 +208,30 @@ export function kontrolyDokladu(doklady) {
   const prijate = faktury.filter((d) => d.type === 'received');
   const uctenky = doklady.filter((d) => d._type === 'receipt');
 
-  pridej('chyba', 'soucet', 'Základ a DPH nedávají celkovou částku dokladu.', doklady.filter((d) => {
-    const s = d._items?.length
-      ? d._items.reduce((a, i) => a + Number(i.amount || 0) + Number(i.vat_amount || 0), 0)
-      : Number(d.amount || 0) + Number(d.vat_amount || 0);
-    return Math.abs(s - Number(d.total_amount || 0)) > 1;
-  }));
+  pridej('chyba', 'soucet', 'Základ a DPH nedávají celkovou částku dokladu.',
+    doklady.filter((d) => Math.abs(rozdilSouctu(d)) > 1 && !castMimoDph(d)));
   pridej('chyba', 'dic-dodavatele', 'Doklad nad 10 000 Kč s odpočtem DPH nemá platné DIČ dodavatele, kontrolní hlášení ho vyžaduje. Doplňte ho na dokladu, nebo dodavateli ve Firmách, odkud se do jeho faktur propíše.',
     [...prijate.filter((d) => !dicNaDoklad(d.supplier_dic)), ...uctenky.filter((d) => !dicNaDoklad(d.vendor_dic))].filter(jmenoviteVHlaseni));
   pridej('chyba', 'cizi-dph', 'Faktura ze zahraničí má DPH s odpočtem. Odečíst jde jen česká DPH od dodavatele s DIČ CZ…, cizí ne. Pošlete mu naše DIČ a chtějte fakturu bez DPH. Když ji nevystaví, na faktuře odpočet vypněte a řekněte účetní, že službu má samovyměřit.',
     prijate.filter((d) => dph(d) && isVatDeductible(d) && zahranicniDodavatel(d) && !dicNaDoklad(d.supplier_dic).startsWith('CZ')));
+  pridej('chyba', 'cizi-dph-uctenka', 'Účtenka ze zahraničí má DPH s odpočtem. Odečíst jde jen česká DPH, na účtence odpočet vypněte.',
+    uctenky.filter((d) => dph(d) && isVatDeductible(d) && ciziUctenka(d)));
   pridej('chyba', 'cislo-dodavatele', 'Přijatá faktura nad 10 000 Kč nemá číslo od dodavatele, kontrolní hlášení ho vyžaduje.',
     prijate.filter((d) => dph(d) && nadLimitem(d) && !String(d.number ?? '').trim()));
-  pridej('chyba', 'hotove-cizi', 'Účtenka v cizí měně placená hotově do korunové pokladny nejde. Přepište ji na koruny, nebo ji účetní zadá ručně.',
-    uctenky.filter((d) => isCashReceipt(d) && menaKod(d.currency) !== 'CZK'));
+  pridej('chyba', 'hotove-cizi', 'Účtenka v cizí měně placená hotově do korunové pokladny nejde. Přepište ji na koruny (cizí DPH bez odpočtu), nebo ji účetní zadá ručně.',
+    uctenky.filter(hotoveVCiziMene));
+  pridej('varovani', 'sazba', 'DPH neodpovídá sazbě 21 ani 12 %. Zkontrolujte základ a DPH podle dokladu.',
+    doklady.filter(sazbaNesedi));
+  pridej('varovani', 'mimo-dph', 'Celková částka je vyšší než základ s DPH, rozdíl jde do POHODY mimo DPH. Tak to má být třeba u plateb mobilem na faktuře operátora, jinak částky opravte.',
+    doklady.filter(castMimoDph));
+  pridej('varovani', 'predkontace', 'Doklad nemá předkontaci ani vzor v předchozím dokladu partnera. POHODA ho zaúčtuje výchozí předkontací, účtenku placenou kartou nebo převodem nechá nezaúčtovanou. Zkratku z POHODY doplňte na dokladu, u účtenek v Nastavení firmy podle kategorie.',
+    doklady.filter((d) => bezPredkontace(d, nastaveni)));
+  pridej('varovani', 'predkontace-odhad', 'Předchozí faktury dodavatele mají v POHODĚ různé předkontace. Doklad dostane tu z poslední z nich, podle účelu nákupu ji na dokladu případně změňte.',
+    prijate.filter((d) => d._vzor?.ruzne && predkontace(d, nastaveni) === d._vzor.predkontace));
+  pridej('varovani', 'odpocet-mimo', 'Faktura má odpočet DPH, ale její členění (vlastní, nebo převzaté z předchozí faktury dodavatele) ji do přiznání nepustí. Opravte členění, nebo odpočet vypněte.',
+    prijate.filter((d) => dph(d) && isVatDeductible(d) && mimoPriznani(cleneni(d))));
+  pridej('varovani', 'cleneni', 'Vydaný doklad bez DPH nemá členění DPH. Doplňte ho na dokladu podle toho, proč na něm DPH není (dodání do EU, vývoz, osvobozené plnění).',
+    vydane.filter((d) => !cleneni(d)));
   pridej('varovani', 'dic-odberatele', 'Odběratel má IČO, ale chybí DIČ, a doklad je nad 10 000 Kč. Pokud je plátce DPH, DIČ doplňte.',
     vydane.filter((d) => d.client_ico && !d.client_dic && nadLimitem(d)));
   pridej('varovani', 'duzp', 'Přijatá faktura s DPH nemá vyplněné DUZP, bere se datum vystavení. Zkontrolujte ho podle dokladu.',
@@ -225,6 +242,8 @@ export function kontrolyDokladu(doklady) {
     nalezy.push({ uroven: 'varovani', kod: 'zahranici', odkazy: odkazyDodavatelu(bezUdaju),
       text: 'Dodavatel ze zahraničí nemá vyplněný stát, nebo je z EU a nemá platné DIČ. Podle nich účetní pozná řádek přiznání. Doplňte je dodavateli ve Firmách, do jeho dokladů se propíšou, nebo přímo na dokladu. Když DIČ opravdu nemá, nechte ho prázdné.' });
   }
+  pridej('varovani', 'bez-ico', 'Přijatá faktura bez DPH nemá IČO ani DIČ dodavatele. Pokud je ze zahraničí, doplňte mu stát a DIČ, jinak se u ní DPH nesamovyměří.',
+    prijate.filter((d) => !dph(d) && !zahranicniDodavatel(d) && !dicNaDoklad(d.supplier_dic) && !String(d.supplier_ico ?? '').trim()));
   pridej('varovani', 'dobropis-neodeslan', 'Dobropis zákazníkovi neodešel e-mailem. Snížení daně u plátce platí až za měsíc, kdy ho dostane.',
     vydane.filter((d) => d.type === 'dobropis' && d.client_dic && !d._emailem));
   pridej('varovani', 'vraceni-jindy', 'Dobropis k přijaté platbě má jiný měsíc, než kdy se peníze skutečně vrátily. Rozhoduje den vrácení.',
@@ -273,12 +292,19 @@ export async function kontrolyMesice(sql, obdobi, { now = new Date() } = {}) {
      ORDER BY o.id`;
   pridej('varovani', 'storno-bez-dobropisu', 'Stornovaná objednávka má fakturu bez dobropisu, DPH by se odvedla z neuskutečněného prodeje.', objednavky(bezDobropisu));
 
-  const [{ n }] = await sql`
-    SELECT COUNT(*)::int AS n FROM accounting_bank_transactions
+  const pohyby = await sql`
+    SELECT type, amount, currency, counterparty_name, transaction_date::text AS den, bank_account_id FROM accounting_bank_transactions
      WHERE transaction_date BETWEEN ${obdobi.od}::date AND ${obdobi.do}::date
-       AND matched_invoice_id IS NULL AND matched_receipt_id IS NULL AND matched_interni_doklad_id IS NULL`;
-  pridej('varovani', 'banka', `Pohyby v bance bez dokladu: ${n}. Můžou znamenat chybějící přijatou fakturu nebo účtenku.`,
-    [{ popis: 'Otevřít Banku', url: '/ucetnictvi/banka' }], n);
+       AND matched_invoice_id IS NULL AND matched_receipt_id IS NULL AND matched_interni_doklad_id IS NULL
+     ORDER BY transaction_date, id`;
+  const banka = (type, ucet) => `/ucetnictvi/banka?${ucet ? `ucet=${ucet}&` : ''}type=${type}&likvidace=ne`;
+  pridej('varovani', 'prijata-platba', 'Přijatá platba nemá doklad. Může k ní chybět vydaná faktura, a tím DPH na výstupu.',
+    pohyby.filter((t) => t.type === 'credit').map((t) => ({
+      popis: `${ceskeDatum(t.den)} ${Number(t.amount).toLocaleString('cs-CZ', { minimumFractionDigits: 2 })} ${t.currency} ${t.counterparty_name || ''}`.trim(), url: banka('credit', t.bank_account_id),
+    })));
+  const odchozich = pohyby.filter((t) => t.type !== 'credit').length;
+  pridej('varovani', 'banka', `Odchozí platby bez dokladu: ${odchozich}. Může k nim chybět přijatá faktura nebo účtenka.`,
+    [{ popis: 'Otevřít Banku', url: banka('debit') }], odchozich);
 
   // Doklady odeslané v uzávěrkách, které se potom změnily: v POHODĚ je stará podoba.
   const poslane = await sql`
@@ -314,7 +340,7 @@ async function souhrnDph(sql, doklady) {
            COALESCE(SUM(k.czk) FILTER (WHERE i.type = 'received' AND i.vat_deductible IS NOT FALSE), 0)::float8 AS odpocet,
            COUNT(*) FILTER (WHERE k.czk IS NULL)::int AS bez_kurzu
       FROM accounting_invoices i
-      CROSS JOIN LATERAL (SELECT castka_czk(i.vat_amount, i.currency, COALESCE(i.taxable_date, i.issue_date)) AS czk) k
+      CROSS JOIN LATERAL (SELECT castka_czk(i.vat_amount, i.currency, (${denDphSql(sql)}) - 1) AS czk) k
      WHERE i.id = ANY(${ids})`;
   const uctenky = doklady.filter((d) => d._type === 'receipt' && isVatDeductible(d) && menaKod(d.currency) === 'CZK')
     .reduce((s, r) => s + Number(r.vat_amount || 0), 0);
@@ -322,29 +348,39 @@ async function souhrnDph(sql, doklady) {
   return { vystup: f.vystup, odpocet, rozdil: f.vystup - odpocet, bezKurzu: f.bez_kurzu };
 }
 
+/**
+ * Samovyměření měsíce s `vSouboru`: daň k faktuře nesou interní doklady ze souboru, účetní je
+ * nesmí vyměřit znovu. U odeslané rozhoduje uložené XML, nastavení se mezitím mohlo změnit.
+ */
+async function samovymereniMesice(sql, doklady, nastaveni) {
+  const prehled = prehledSamovymereni(doklady);
+  const vXml = await sql`
+    SELECT x.invoice_id FROM uzaverky_doklady x JOIN uzaverky u ON u.id = x.uzaverka_id
+     WHERE x.invoice_id = ANY(${prehled.doklady.map((r) => r.doklad.id)}) AND u.zrusena_at IS NULL
+       AND strpos(u.xml, 'id="prizn-' || x.invoice_id || '"') > 0`;
+  const vymerene = new Set(vXml.map((r) => r.invoice_id));
+  const vSouboru = (r) => (r.doklad._odeslany ? vymerene.has(r.doklad.id) : nastaveni.vymereni && r.kVymereni);
+  return { ...prehled, doklady: prehled.doklady.map((r) => ({ ...r, vSouboru: vSouboru(r) })) };
+}
+
 /** Všechno pro stránku uzávěrky i pro vytvoření souboru. */
 export async function pripravUzaverku(sql, obdobi, { now = new Date() } = {}) {
+  const [firma] = await sql`SELECT * FROM company_settings LIMIT 1`;
+  const nastaveni = nastaveniPohody(firma ?? {});
   const d = await dokladyMesice(sql, obdobi);
-  const historie = {
-    received: await historiePredkontaci(sql, 'received'),
-    issued: await historiePredkontaci(sql, 'issued'),
-  };
-  const seVzorem = (x) => (x._type === 'receipt' || x.pohoda_predkontace ? x
-    // Dobropis se účtuje jako faktury téhož zákazníka.
-    : { ...x, _vzor: najdiVzor(x.type === 'dobropis' ? { ...x, type: 'issued' } : x, historie[x.type === 'received' ? 'received' : 'issued']) });
-  const nove = d.nove.map(seVzorem);
-  const opozdene = d.opozdene.map(seVzorem);
+  const doplnene = await doplnProPohodu(sql, [...d.nove, ...d.opozdene]);
+  const [nove, opozdene] = [doplnene.slice(0, d.nove.length), doplnene.slice(d.nove.length)];
 
-  const kontroly = [...kontrolyDokladu([...nove, ...opozdene]), ...await kontrolyMesice(sql, obdobi, { now })];
+  const kontroly = [...kontrolyDokladu(doplnene, nastaveni), ...await kontrolyMesice(sql, obdobi, { now })];
   const uplatnene = opozdene.filter((x) => x._uplatnit);
   const dodatecne = opozdene.filter((x) => !x._uplatnit);
   if (uplatnene.length) {
     kontroly.push({ uroven: 'varovani', kod: 'opozdene-odpocet', odkazy: uplatnene.map(odkazDokladu),
-      text: 'Přijaté faktury ze starších měsíců, které ještě neodešly. Odpočet, u zahraničních celé samovyměření, se uplatní v tomto měsíci, kontrolní hlášení dostane původní DUZP.' });
+      text: 'Přijaté faktury a účtenky ze starších měsíců, které z One SEIL ještě neodešly. Odpočet, u zahraničních celé samovyměření, se uplatní v tomto měsíci, kontrolní hlášení dostane původní DUZP. Ověřte u účetní, že je v POHODĚ nemá zadané ručně, jinak tam budou dvakrát. Doklad, který tam už je, vyexportujte ze seznamu zvlášť a soubor zahoďte, do uzávěrky se pak nedostane.' });
   }
   if (dodatecne.length) {
     kontroly.push({ uroven: 'varovani', kod: 'opozdene-dodatecne', odkazy: dodatecne.map(odkazDokladu),
-      text: 'Doklady ze starších měsíců, které ještě neodešly. Zůstanou ve svém měsíci: pokud je přiznání podané, účetní posoudí dodatečné.' });
+      text: 'Doklady ze starších měsíců, které z One SEIL ještě neodešly. Ověřte u účetní, že je v POHODĚ nemá. Zůstanou ve svém měsíci: pokud je přiznání podané, posoudí dodatečné.' });
   }
   const mimo = await sql`
     SELECT (SELECT COUNT(*)::int FROM accounting_invoices WHERE type = 'proforma' AND status <> 'Storno'
@@ -353,27 +389,15 @@ export async function pripravUzaverku(sql, obdobi, { now = new Date() } = {}) {
               AND datum BETWEEN ${obdobi.od}::date AND ${obdobi.do}::date) AS interni`;
   const doPriznani = [...nove, ...d.odeslane, ...opozdene].filter((x) => x._mesic === obdobi.od);
   return {
-    obdobi, nove, opozdene, odeslane: d.odeslane, mimo: mimo[0],
+    obdobi, nastaveni, nove, opozdene, odeslane: d.odeslane, mimo: mimo[0],
     kontroly: kontroly.sort((a, b) => (a.uroven === b.uroven ? 0 : a.uroven === 'chyba' ? -1 : 1)),
     dph: await souhrnDph(sql, doPriznani),
-    samovymereni: prehledSamovymereni(doPriznani),
+    samovymereni: await samovymereniMesice(sql, doPriznani, nastaveni),
   };
 }
 
 /** XML uzávěrky z připravených dokladů. */
-export function xmlUzaverky(doklady, firma, obdobi, poradi = 1) {
-  return buildPohodaXml(doklady, {
-    id: `one-seil-${obdobi.mesic}-${poradi}`,
-    ico: firma.ico,
-    cashAccount: firma.pohoda_cash_account || 'Pokladna',
-    predkontace: firma.pohoda_predkontace || '',
-    predkontaceReceived: firma.pohoda_predkontace_prijate || '',
-    predkontaceIssued: firma.pohoda_predkontace_vydane || '',
-    predkontaceAdvance: firma.pohoda_predkontace_zalohy || '',
-    predkontaceNoVat: firma.pohoda_predkontace_repre || '',
-    note: `Uzávěrka ${obdobi.mesic} z one.seil.space`,
-  });
-}
+export const xmlUzaverky = (doklady, nastaveni, obdobi) => buildPohodaXml(doklady, { ...nastaveni, note: `Uzávěrka ${obdobi.mesic} z one.seil.space` });
 
 /**
  * Vytvoří uzávěrku: soubor uloží a doklady označí jako odeslané, celé v jedné
@@ -383,18 +407,16 @@ export function xmlUzaverky(doklady, firma, obdobi, poradi = 1) {
 export async function vytvorUzaverku(sql, obdobi, { presto = false, uzivatelId = null, now = new Date() } = {}) {
   return sql.begin(async (tx) => {
     await tx`SELECT pg_advisory_xact_lock(${ZAMEK_UZAVERKY})`;
-    const [firma] = await tx`SELECT * FROM company_settings LIMIT 1`;
-    if (!firma?.ico) throw new ChybaUzaverky('ico');
     const p = await pripravUzaverku(tx, obdobi, { now });
+    if (!p.nastaveni.ico) throw new ChybaUzaverky('ico');
     if (!presto && p.kontroly.some((k) => k.uroven === 'chyba')) throw new ChybaUzaverky('chyby');
-    // Hotovost v cizí měně by v korunové pokladně vznikla jako koruny.
-    const doklady = [...p.nove, ...p.opozdene].filter((d) => !(d._druh === 'uctenka-hotove' && menaKod(d.currency) !== 'CZK'));
+    const doklady = [...p.nove, ...p.opozdene].filter((d) => !hotoveVCiziMene(d));
     if (!doklady.length) throw new ChybaUzaverky('prazdna');
 
     const [{ poradi }] = await tx`SELECT COALESCE(MAX(poradi), 0) + 1 AS poradi FROM uzaverky WHERE mesic = ${obdobi.od}`;
     const [u] = await tx`
       INSERT INTO uzaverky (mesic, poradi, xml, pocet, kontroly, created_by)
-      VALUES (${obdobi.od}, ${poradi}, ${xmlUzaverky(doklady, firma, obdobi, poradi)}, ${doklady.length},
+      VALUES (${obdobi.od}, ${poradi}, ${xmlUzaverky(doklady, p.nastaveni, obdobi)}, ${doklady.length},
               ${tx.json(p.kontroly.map(({ uroven, kod, text, odkazy }) => ({ uroven, kod, text, pocet: odkazy.length })))}, ${uzivatelId})
       RETURNING id, public_id, poradi, pocet`;
     await tx`INSERT INTO uzaverky_doklady ${tx(doklady.map((d) => ({
